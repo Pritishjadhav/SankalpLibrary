@@ -82,17 +82,100 @@ function getKolkataDayBounds(isoDate: string): { dayDate: Date; weekAhead: Date 
 /**
  * GET /api/admin/ops/stats
  */
+function resolveKolkataDateRange(
+  preset: string,
+  todayIso: string,
+  customFrom?: string,
+  customTo?: string,
+): { startUtc: Date; endUtc: Date; fromIso: string; toIso: string } {
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const todayMidnight = new Date(Date.UTC(y, m - 1, d));
+
+  const formatIso = (dt: Date) => dt.toISOString().slice(0, 10);
+  const toIstStart = (iso: string) => new Date(`${iso}T00:00:00+05:30`);
+  const toIstEnd = (iso: string) => new Date(`${iso}T23:59:59.999+05:30`);
+
+  let fromIso = `${todayIso.slice(0, 7)}-01`;
+  let toIso = todayIso;
+
+  if (preset === 'today') {
+    fromIso = todayIso;
+    toIso = todayIso;
+  } else if (preset === 'yesterday') {
+    const yest = new Date(todayMidnight.getTime() - 24 * 60 * 60 * 1000);
+    fromIso = formatIso(yest);
+    toIso = fromIso;
+  } else if (preset === 'this_week') {
+    const dayOfWeek = todayMidnight.getUTCDay(); // 0 Sun .. 6 Sat
+    const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const mon = new Date(
+      todayMidnight.getTime() - diffToMon * 24 * 60 * 60 * 1000,
+    );
+    fromIso = formatIso(mon);
+    toIso = todayIso;
+  } else if (preset === 'last_month') {
+    const firstPrev = new Date(Date.UTC(y, m - 2, 1));
+    const lastPrev = new Date(Date.UTC(y, m - 1, 0));
+    fromIso = formatIso(firstPrev);
+    toIso = formatIso(lastPrev);
+  } else if (preset === 'this_year') {
+    fromIso = `${y}-01-01`;
+    toIso = todayIso;
+  } else if (
+    preset === 'custom' &&
+    customFrom &&
+    customTo &&
+    /^\d{4}-\d{2}-\d{2}$/.test(customFrom) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(customTo)
+  ) {
+    fromIso = customFrom <= customTo ? customFrom : customTo;
+    toIso = customFrom <= customTo ? customTo : customFrom;
+  }
+
+  return {
+    startUtc: toIstStart(fromIso),
+    endUtc: toIstEnd(toIso),
+    fromIso,
+    toIso,
+  };
+}
+
 adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
   try {
     const hallId = typeof req.query.hallId === 'string' ? req.query.hallId : '';
     const timeSlotId =
       typeof req.query.timeSlotId === 'string' ? req.query.timeSlotId : '';
+    const datePreset =
+      typeof req.query.datePreset === 'string'
+        ? req.query.datePreset
+        : 'this_month';
+    const customFrom =
+      typeof req.query.from === 'string' ? req.query.from : undefined;
+    const customTo = typeof req.query.to === 'string' ? req.query.to : undefined;
+
     const todayIso = getKolkataTodayIso();
     const { dayDate, weekAhead } = getKolkataDayBounds(todayIso);
-    const monthStartIso = `${todayIso.slice(0, 7)}-01`;
-    const monthStartUtc = new Date(
-      `${monthStartIso}T00:00:00+05:30`,
+    const threeDaysAhead = new Date(
+      dayDate.getTime() + 3 * 24 * 60 * 60 * 1000,
     );
+    const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+    const monthStartUtc = new Date(`${monthStartIso}T00:00:00+05:30`);
+    const todayStartUtc = new Date(`${todayIso}T00:00:00+05:30`);
+    const todayEndUtc = new Date(`${todayIso}T23:59:59.999+05:30`);
+
+    const appliedRange = resolveKolkataDateRange(
+      datePreset,
+      todayIso,
+      customFrom,
+      customTo,
+    );
+
+    const [curYear, curMonth] = todayIso.slice(0, 7).split('-').map(Number);
+    const sixMonthsStartIso = new Date(Date.UTC(curYear, curMonth - 6, 1))
+      .toISOString()
+      .slice(0, 10);
+    const sixMonthsStartUtc = new Date(`${sixMonthsStartIso}T00:00:00+05:30`);
+
     const now = new Date();
 
     const [
@@ -101,16 +184,22 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       activeReservationsToday,
       activeMembershipsList,
       upcomingMemberships,
-      expiringMemberships,
       expiredMemberships,
-      pendingVerifications,
+      pendingBookingsList,
       confirmedBookings,
       cancelledBookings,
+      allVerifiedPayments,
+      pendingPaymentsList,
+      depositsList,
+      refundsList,
+      recentBookings6m,
+      unreadAdminNotifications,
     ] = await Promise.all([
       prisma.user.findMany({
         where: { role: 'STUDENT' },
         select: {
           id: true,
+          isActive: true,
           createdAt: true,
           studentProfile: {
             select: {
@@ -162,7 +251,16 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
           ...(timeSlotId ? { timeSlotId } : {}),
         },
         select: {
+          id: true,
           userId: true,
+          endDate: true,
+          plan: {
+            select: {
+              name: true,
+              durationValue: true,
+              durationUnit: true,
+            },
+          },
           user: {
             select: {
               studentProfile: { select: { gender: true } },
@@ -179,21 +277,27 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       }),
       prisma.membership.count({
         where: {
-          status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
-          endDate: { gte: dayDate, lte: weekAhead },
-          ...(hallId ? { hallId } : {}),
-          ...(timeSlotId ? { timeSlotId } : {}),
-        },
-      }),
-      prisma.membership.count({
-        where: {
           status: 'EXPIRED',
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
       }),
-      prisma.payment.count({
-        where: { status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] } },
+      prisma.booking.findMany({
+        where: {
+          bookingStatus: {
+            in: [
+              'CHECKOUT_HOLD',
+              'PAYMENT_UNDER_REVIEW',
+              'ADDITIONAL_INFO_REQUIRED',
+            ],
+          },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+        select: {
+          id: true,
+          pricingSnapshot: true,
+        },
       }),
       prisma.booking.count({
         where: {
@@ -209,9 +313,64 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
           ...(timeSlotId ? { timeSlotId } : {}),
         },
       }),
+      prisma.payment.findMany({
+        where: { status: 'VERIFIED' },
+        select: {
+          id: true,
+          method: true,
+          amountPaise: true,
+          verifiedAt: true,
+          createdAt: true,
+          booking: {
+            select: {
+              pricingSnapshot: true,
+            },
+          },
+        },
+      }),
+      prisma.payment.findMany({
+        where: {
+          status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
+        },
+        select: {
+          id: true,
+          method: true,
+          amountPaise: true,
+        },
+      }),
+      prisma.depositTransaction.findMany({
+        select: {
+          status: true,
+          amountPaise: true,
+          createdAt: true,
+        },
+      }),
+      prisma.refund.findMany({
+        where: { status: 'COMPLETED' },
+        select: {
+          approvedAmountPaise: true,
+          requestedAmountPaise: true,
+          processedAt: true,
+          createdAt: true,
+        },
+      }),
+      prisma.booking.findMany({
+        where: {
+          createdAt: { gte: sixMonthsStartUtc },
+          bookingStatus: { notIn: ['CANCELLED', 'REJECTED', 'EXPIRED'] },
+        },
+        select: {
+          id: true,
+          createdAt: true,
+        },
+      }),
+      prisma.notification.count({
+        where: { userId: req.authUser!.id, isRead: false },
+      }),
     ]);
 
     // Student & Gender Analytics (unique students)
+    let totalActiveStudents = 0;
     let completedProfiles = 0;
     let newRegistrationsThisMonth = 0;
     let registeredBoys = 0;
@@ -219,22 +378,189 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
     let registeredOtherGender = 0;
 
     for (const st of students) {
+      if (st.isActive) totalActiveStudents++;
       if (st.studentProfile?.isComplete) completedProfiles++;
       if (st.createdAt >= monthStartUtc) newRegistrationsThisMonth++;
-      const g = st.studentProfile?.gender;
-      if (g === 'Male') registeredBoys++;
-      else if (g === 'Female') registeredGirls++;
+      const g = st.studentProfile?.gender?.toUpperCase();
+      if (g === 'MALE') registeredBoys++;
+      else if (g === 'FEMALE') registeredGirls++;
       else registeredOtherGender++;
     }
     const totalStudents = students.length;
     const incompleteProfiles = Math.max(0, totalStudents - completedProfiles);
 
+    // Membership Breakdown
     const activeMemberBoysIds = new Set<string>();
     const activeMemberGirlsIds = new Set<string>();
+    let monthlyMemberships = 0;
+    let threeMonthMemberships = 0;
+    let sixMonthMemberships = 0;
+    let customMemberships = 0;
+    let expiringToday = 0;
+    let expiringWithin3Days = 0;
+    let expiringWithin7Days = 0;
+    const planDistMap = new Map<string, number>();
+
     for (const m of activeMembershipsList) {
-      const g = m.user.studentProfile?.gender;
-      if (g === 'Male') activeMemberBoysIds.add(m.userId);
-      else if (g === 'Female') activeMemberGirlsIds.add(m.userId);
+      const g = m.user.studentProfile?.gender?.toUpperCase();
+      if (g === 'MALE') activeMemberBoysIds.add(m.userId);
+      else if (g === 'FEMALE') activeMemberGirlsIds.add(m.userId);
+
+      const { durationValue, durationUnit, name } = m.plan;
+      if (durationUnit === 'MONTHS' && durationValue === 1) {
+        monthlyMemberships++;
+      } else if (durationUnit === 'MONTHS' && durationValue === 3) {
+        threeMonthMemberships++;
+      } else if (durationUnit === 'MONTHS' && durationValue === 6) {
+        sixMonthMemberships++;
+      } else {
+        customMemberships++;
+      }
+
+      planDistMap.set(name, (planDistMap.get(name) ?? 0) + 1);
+
+      if (m.endDate.getTime() === dayDate.getTime()) {
+        expiringToday++;
+      }
+      if (m.endDate >= dayDate && m.endDate <= threeDaysAhead) {
+        expiringWithin3Days++;
+      }
+      if (m.endDate >= dayDate && m.endDate <= weekAhead) {
+        expiringWithin7Days++;
+      }
+    }
+
+    const pendingBookingRequests = pendingBookingsList.length;
+    const pendingRenewalRequests = pendingBookingsList.filter((b) => {
+      const snap = b.pricingSnapshot as Record<string, unknown> | null;
+      return Boolean(snap?.isRenewal);
+    }).length;
+
+    const pendingVerifications = pendingPaymentsList.length;
+    const pendingCashApprovals = pendingPaymentsList.filter(
+      (p) => p.method === 'CASH',
+    ).length;
+    const pendingUpiApprovals = pendingPaymentsList.filter(
+      (p) => p.method === 'UPI_QR',
+    ).length;
+    const pendingPaymentAmountPaise = pendingPaymentsList.reduce(
+      (sum, p) => sum + p.amountPaise,
+      0,
+    );
+
+    // Financial Overview
+    let totalRevenuePaise = 0;
+    let currentMonthRevenuePaise = 0;
+    let todayRevenuePaise = 0;
+    let filteredRevenuePaise = 0;
+    let totalCashPaymentsPaise = 0;
+    let totalCashCount = 0;
+    let totalUpiPaymentsPaise = 0;
+    let totalUpiCount = 0;
+    let totalApprovedCount = 0;
+    let renewalRevenuePaise = 0;
+
+    for (const p of allVerifiedPayments) {
+      const effectiveAt = p.verifiedAt ?? p.createdAt;
+      totalRevenuePaise += p.amountPaise;
+
+      if (effectiveAt >= monthStartUtc) {
+        currentMonthRevenuePaise += p.amountPaise;
+      }
+      if (effectiveAt >= todayStartUtc && effectiveAt <= todayEndUtc) {
+        todayRevenuePaise += p.amountPaise;
+      }
+      if (
+        effectiveAt >= appliedRange.startUtc &&
+        effectiveAt <= appliedRange.endUtc
+      ) {
+        filteredRevenuePaise += p.amountPaise;
+        totalApprovedCount++;
+        if (p.method === 'CASH') {
+          totalCashPaymentsPaise += p.amountPaise;
+          totalCashCount++;
+        } else if (p.method === 'UPI_QR') {
+          totalUpiPaymentsPaise += p.amountPaise;
+          totalUpiCount++;
+        }
+        const snap = p.booking?.pricingSnapshot as
+          | Record<string, unknown>
+          | null;
+        if (snap?.isRenewal) {
+          renewalRevenuePaise += p.amountPaise;
+        }
+      }
+    }
+
+    const totalSecurityDepositsPaise = depositsList
+      .filter(
+        (d) =>
+          d.status === 'COLLECTED' &&
+          d.createdAt >= appliedRange.startUtc &&
+          d.createdAt <= appliedRange.endUtc,
+      )
+      .reduce((sum, d) => sum + d.amountPaise, 0);
+
+    const refundedDepositsPaise = depositsList
+      .filter(
+        (d) =>
+          d.status === 'REFUNDED' &&
+          d.createdAt >= appliedRange.startUtc &&
+          d.createdAt <= appliedRange.endUtc,
+      )
+      .reduce((sum, d) => sum + d.amountPaise, 0);
+
+    const processedRefundsPaise = refundsList
+      .filter((r) => {
+        const dt = r.processedAt ?? r.createdAt;
+        return dt >= appliedRange.startUtc && dt <= appliedRange.endUtc;
+      })
+      .reduce(
+        (sum, r) => sum + (r.approvedAmountPaise ?? r.requestedAmountPaise),
+        0,
+      );
+    const refundedAmountPaise = processedRefundsPaise + refundedDepositsPaise;
+
+    // 6-Month Charts (IST calendar months)
+    const monthBuckets: Array<{
+      key: string;
+      label: string;
+      revenuePaise: number;
+      registrations: number;
+      bookings: number;
+    }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const dt = new Date(Date.UTC(curYear, curMonth - 1 - i, 1));
+      const key = dt.toISOString().slice(0, 7);
+      const label = new Intl.DateTimeFormat('en-IN', {
+        month: 'short',
+        timeZone: 'UTC',
+      }).format(dt);
+      monthBuckets.push({
+        key,
+        label,
+        revenuePaise: 0,
+        registrations: 0,
+        bookings: 0,
+      });
+    }
+    const bucketMap = new Map(monthBuckets.map((b) => [b.key, b]));
+    const toIstMonthKey = (d: Date) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })
+        .format(d)
+        .slice(0, 7);
+
+    for (const p of allVerifiedPayments) {
+      const b = bucketMap.get(toIstMonthKey(p.verifiedAt ?? p.createdAt));
+      if (b) b.revenuePaise += p.amountPaise;
+    }
+    for (const st of students) {
+      const b = bucketMap.get(toIstMonthKey(st.createdAt));
+      if (b) b.registrations++;
+    }
+    for (const bk of recentBookings6m) {
+      const b = bucketMap.get(toIstMonthKey(bk.createdAt));
+      if (b) b.bookings++;
     }
 
     const activeConfirmedBoysIds = new Set<string>();
@@ -261,12 +587,12 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         if (r.kind === 'CONFIRMED') {
           confirmedSeatIds.add(r.seatId);
           const sid = r.booking?.studentId;
-          const g = r.booking?.student.studentProfile?.gender;
+          const g = r.booking?.student.studentProfile?.gender?.toUpperCase();
           if (sid) {
-            if (g === 'Male') {
+            if (g === 'MALE') {
               hallBoysIds.add(sid);
               activeConfirmedBoysIds.add(sid);
-            } else if (g === 'Female') {
+            } else if (g === 'FEMALE') {
               hallGirlsIds.add(sid);
               activeConfirmedGirlsIds.add(sid);
             } else {
@@ -332,6 +658,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       success: true,
       stats: {
         totalStudents,
+        totalActiveStudents,
         completedProfiles,
         incompleteProfiles,
         newRegistrationsThisMonth,
@@ -357,11 +684,72 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         overallOccupancyPct,
         activeMemberships: activeMembershipsList.length,
         upcomingMemberships,
-        expiringMemberships,
+        expiringMemberships: expiringWithin7Days,
         expiredMemberships,
+        pendingBookingRequests,
         pendingVerifications,
+        pendingCashApprovals,
+        pendingUpiApprovals,
+        pendingRenewalRequests,
+        unreadAdminNotifications,
         confirmedBookings,
         cancelledBookings,
+      },
+      membershipOverview: {
+        activeMemberships: activeMembershipsList.length,
+        monthlyMemberships,
+        threeMonthMemberships,
+        sixMonthMemberships,
+        customMemberships,
+        expiringToday,
+        expiringWithin3Days,
+        expiringWithin7Days,
+        expiredMemberships,
+        pendingRenewalRequests,
+      },
+      financialOverview: {
+        totalRevenuePaise,
+        currentMonthRevenuePaise,
+        todayRevenuePaise,
+        filteredRevenuePaise,
+        totalCashPaymentsPaise,
+        totalCashCount,
+        totalUpiPaymentsPaise,
+        totalUpiCount,
+        totalApprovedPaymentsPaise: filteredRevenuePaise,
+        totalApprovedCount,
+        pendingPaymentAmountPaise,
+        totalSecurityDepositsPaise,
+        refundedAmountPaise,
+        renewalRevenuePaise,
+        appliedRange: {
+          preset: datePreset,
+          fromIso: appliedRange.fromIso,
+          toIso: appliedRange.toIso,
+        },
+      },
+      analytics: {
+        monthlyRevenue: monthBuckets.map((b) => ({
+          month: b.label,
+          revenueInr: Math.round(b.revenuePaise / 100),
+        })),
+        monthlyRegistrations: monthBuckets.map((b) => ({
+          month: b.label,
+          count: b.registrations,
+        })),
+        monthlyBookings: monthBuckets.map((b) => ({
+          month: b.label,
+          count: b.bookings,
+        })),
+        planDistribution: Array.from(planDistMap.entries()).map(
+          ([name, count]) => ({ name, count }),
+        ),
+        cashVsUpi: {
+          cashInr: Math.round(totalCashPaymentsPaise / 100),
+          upiInr: Math.round(totalUpiPaymentsPaise / 100),
+          cashCount: totalCashCount,
+          upiCount: totalUpiCount,
+        },
       },
       halls: hallBreakdown,
     });

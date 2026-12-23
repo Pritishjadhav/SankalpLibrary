@@ -38,8 +38,43 @@ interface AdminStudentDetailResponse {
     studentRegId: string | null;
     fullName: string;
     email: string;
+    isActive?: boolean;
     createdAt: string;
     updatedAt: string;
+    bookings?: Array<{
+      id: string;
+      bookingCode: string;
+      bookingStatus: string;
+      paymentStatus: string;
+      startDate: string;
+      endDate: string;
+      confirmedAt: string | null;
+      hall: { id: string; code: string; name: string };
+      seat: { id: string; seatNumber: string; rowIndex: number };
+      timeSlot: { name: string };
+      plan: { name: string };
+    }>;
+    memberships?: Array<{
+      id: string;
+      status: string;
+      startDate: string;
+      endDate: string;
+      hall: { code: string; name: string };
+      seat: { seatNumber: string };
+      plan: { name: string };
+    }>;
+    payments?: Array<{
+      id: string;
+      method: string;
+      status: string;
+      amountPaise: number;
+      receiptNumber: string | null;
+      transactionRef: string | null;
+      cashReceiptNo: string | null;
+      createdAt: string;
+      verifiedAt: string | null;
+      booking: { bookingCode: string } | null;
+    }>;
     photoUrl: string | null;
     photoDoc: DocumentMeta | null;
     profile: {
@@ -541,12 +576,167 @@ export default function AdminStudentDetailPage() {
               </dl>
             </section>
 
-            {/* 6. Account Information */}
+            {/* 6. Seat Allocation & Membership */}
+            <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
+              <h3 className="text-base font-semibold text-[#29384C]">
+                Seat Allocation &amp; Membership
+              </h3>
+              {(() => {
+                const activeMembership =
+                  data.student.memberships?.find((m) =>
+                    ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'].includes(m.status),
+                  ) ?? data.student.memberships?.[0];
+                const primaryBooking =
+                  data.student.bookings?.find(
+                    (b) => b.bookingStatus === 'CONFIRMED',
+                  ) ?? data.student.bookings?.[0];
+
+                if (!primaryBooking && !activeMembership) {
+                  return (
+                    <p className="mt-3 text-sm text-[#64748B]">
+                      No seat booking or membership record found for this
+                      student.
+                    </p>
+                  );
+                }
+
+                const hallCode =
+                  primaryBooking?.hall.code ??
+                  activeMembership?.hall.code ??
+                  '';
+                const hallName =
+                  primaryBooking?.hall.name ??
+                  activeMembership?.hall.name ??
+                  '—';
+                const cabin =
+                  primaryBooking?.seat.seatNumber ??
+                  activeMembership?.seat.seatNumber ??
+                  '—';
+                const planName =
+                  activeMembership?.plan.name ??
+                  primaryBooking?.plan.name ??
+                  '—';
+                const startDate =
+                  activeMembership?.startDate ?? primaryBooking?.startDate;
+                const endDate =
+                  activeMembership?.endDate ?? primaryBooking?.endDate;
+
+                return (
+                  <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    <DetailItem
+                      label="Allocated Hall"
+                      value={`${hallCode ? `${hallCode} — ` : ''}${hallName}`}
+                    />
+                    <DetailItem label="Allocated Cabin" value={cabin} />
+                    <DetailItem
+                      label="Booking Status"
+                      value={
+                        primaryBooking?.bookingStatus.replace(/_/g, ' ') || '—'
+                      }
+                    />
+                    <DetailItem label="Membership Plan" value={planName} />
+                    <DetailItem
+                      label="Membership Start Date"
+                      value={
+                        startDate
+                          ? new Date(startDate).toLocaleDateString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : '—'
+                      }
+                    />
+                    <DetailItem
+                      label="Membership Expiry Date"
+                      value={
+                        endDate
+                          ? new Date(endDate).toLocaleDateString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : '—'
+                      }
+                    />
+                  </dl>
+                );
+              })()}
+            </section>
+
+            {/* 7. Payment History */}
+            <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
+              <h3 className="text-base font-semibold text-[#29384C]">
+                Payment History
+              </h3>
+              {!data.student.payments || data.student.payments.length === 0 ? (
+                <p className="mt-3 text-sm text-[#64748B]">
+                  No payment records submitted yet.
+                </p>
+              ) : (
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E3EAF2] text-[#64748B]">
+                        <th className="py-2 pr-3 font-semibold">Booking</th>
+                        <th className="py-2 pr-3 font-semibold">Method</th>
+                        <th className="py-2 pr-3 font-semibold">Reference</th>
+                        <th className="py-2 pr-3 font-semibold">Amount</th>
+                        <th className="py-2 pr-3 font-semibold">Status</th>
+                        <th className="py-2 font-semibold">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E3EAF2]">
+                      {data.student.payments.map((p) => (
+                        <tr key={p.id}>
+                          <td className="py-2.5 pr-3 font-semibold text-[#29384C]">
+                            {p.booking?.bookingCode || '—'}
+                          </td>
+                          <td className="py-2.5 pr-3 text-[#64748B]">
+                            {p.method === 'CASH' ? 'Cash' : 'UPI / QR'}
+                          </td>
+                          <td className="py-2.5 pr-3 text-[#64748B]">
+                            {p.receiptNumber ||
+                              p.cashReceiptNo ||
+                              p.transactionRef ||
+                              '—'}
+                          </td>
+                          <td className="tabular-nums-jakarta py-2.5 pr-3 font-semibold text-[#29384C]">
+                            ₹{Math.round(p.amountPaise / 100).toLocaleString('en-IN')}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span className="rounded-full bg-[#F4F8FF] px-2 py-0.5 text-[11px] font-semibold text-[#477BC4]">
+                              {p.status.replace(/_/g, ' ')}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-[#64748B]">
+                            {new Date(p.createdAt).toLocaleDateString('en-IN', {
+                              timeZone: 'Asia/Kolkata',
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            {/* 8. Account Information */}
             <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
               <h3 className="text-base font-semibold text-[#29384C]">
                 Account Information
               </h3>
-              <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <dl className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-5">
+                <DetailItem
+                  label="Account Status"
+                  value={data.student.isActive === false ? 'Inactive' : 'Active'}
+                />
                 <DetailItem
                   label="Registration Date"
                   value={new Date(data.student.createdAt).toLocaleString(

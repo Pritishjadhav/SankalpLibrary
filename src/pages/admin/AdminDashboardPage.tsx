@@ -1,32 +1,41 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   Armchair,
   ArrowRight,
   Award,
   BadgeCheck,
+  Banknote,
   BarChart3,
   Bell,
   Building2,
+  Calendar,
   CalendarCheck,
-  CalendarPlus,
   CheckCircle2,
   Clock,
   CreditCard,
+  IndianRupee,
   LayoutDashboard,
+  Loader2,
   Lock,
+  RefreshCw,
   Settings,
   ShieldCheck,
+  TrendingUp,
   UserCheck,
   UserCog,
   Users,
+  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { HallFloorPlan, type FloorPlanSeat } from '../../components/HallFloorPlan';
 import { AnimatedCounter } from '../../components/MotionPrimitives';
 import { useNotifications } from '../../context/NotificationContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import type { DashboardNavItem } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
+import { cn } from '../../utils/cn';
 
 export const ADMIN_NAV_ITEMS: DashboardNavItem[] = [
   { to: '/admin/dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -46,6 +55,15 @@ export const ADMIN_NAV_ITEMS: DashboardNavItem[] = [
   { to: '/admin/notifications', label: 'Notifications', icon: Bell },
   { to: '/admin/profile', label: 'Admin Profile', icon: ShieldCheck },
 ];
+
+type DatePreset =
+  | 'today'
+  | 'yesterday'
+  | 'this_week'
+  | 'this_month'
+  | 'last_month'
+  | 'this_year'
+  | 'custom';
 
 interface HallOccupancyItem {
   id: string;
@@ -68,6 +86,7 @@ interface OpsStatsResponse {
   success: boolean;
   stats: {
     totalStudents: number;
+    totalActiveStudents: number;
     completedProfiles: number;
     incompleteProfiles: number;
     newRegistrationsThisMonth: number;
@@ -89,11 +108,105 @@ interface OpsStatsResponse {
     upcomingMemberships: number;
     expiringMemberships: number;
     expiredMemberships: number;
+    pendingBookingRequests: number;
     pendingVerifications: number;
+    pendingCashApprovals: number;
+    pendingUpiApprovals: number;
+    pendingRenewalRequests: number;
+    unreadAdminNotifications: number;
     confirmedBookings: number;
     cancelledBookings: number;
   };
+  membershipOverview: {
+    activeMemberships: number;
+    monthlyMemberships: number;
+    threeMonthMemberships: number;
+    sixMonthMemberships: number;
+    customMemberships: number;
+    expiringToday: number;
+    expiringWithin3Days: number;
+    expiringWithin7Days: number;
+    expiredMemberships: number;
+    pendingRenewalRequests: number;
+  };
+  financialOverview: {
+    totalRevenuePaise: number;
+    currentMonthRevenuePaise: number;
+    todayRevenuePaise: number;
+    filteredRevenuePaise: number;
+    totalCashPaymentsPaise: number;
+    totalCashCount: number;
+    totalUpiPaymentsPaise: number;
+    totalUpiCount: number;
+    totalApprovedPaymentsPaise: number;
+    totalApprovedCount: number;
+    pendingPaymentAmountPaise: number;
+    totalSecurityDepositsPaise: number;
+    refundedAmountPaise: number;
+    renewalRevenuePaise: number;
+    appliedRange: {
+      preset: string;
+      fromIso: string;
+      toIso: string;
+    };
+  };
+  analytics: {
+    monthlyRevenue: Array<{ month: string; revenueInr: number }>;
+    monthlyRegistrations: Array<{ month: string; count: number }>;
+    monthlyBookings: Array<{ month: string; count: number }>;
+    planDistribution: Array<{ name: string; count: number }>;
+    cashVsUpi: {
+      cashInr: number;
+      upiInr: number;
+      cashCount: number;
+      upiCount: number;
+    };
+  };
   halls: HallOccupancyItem[];
+}
+
+interface AdminHallSeatsResponse {
+  success: boolean;
+  hall: {
+    id: string;
+    code: string;
+    name: string;
+    totalCapacity: number;
+    seatLayout?: {
+      aisleAfterCols: number[];
+      entranceLabel: string;
+    } | null;
+  };
+  seats: Array<
+    FloorPlanSeat & {
+      occupant: {
+        bookingId: string;
+        bookingCode: string;
+        bookingStatus: string;
+        paymentStatus: string;
+        studentUserId: string;
+        studentName: string;
+        studentRegId: string | null;
+        planName: string;
+        startDate: string;
+        endDate: string;
+      } | null;
+    }
+  >;
+}
+
+function formatInr(paise: number): string {
+  const inr = Math.round(paise / 100);
+  return `₹${inr.toLocaleString('en-IN')}`;
+}
+
+function formatIstDate(iso: string): string {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(iso));
 }
 
 function GenderDonutChart({
@@ -106,12 +219,12 @@ function GenderDonutChart({
   other: number;
 }) {
   const total = boys + girls + other;
-  const radius = 42;
+  const radius = 40;
   const circumference = 2 * Math.PI * radius;
 
   if (total === 0) {
     return (
-      <div className="flex h-36 w-36 items-center justify-center rounded-full border border-dashed border-[#CBD5E1] text-[11px] text-[#94A3B8]">
+      <div className="flex h-32 w-32 items-center justify-center rounded-full border border-dashed border-[#CBD5E1] text-[11px] text-[#94A3B8]">
         No students
       </div>
     );
@@ -122,55 +235,55 @@ function GenderDonutChart({
   const otherLen = (other / total) * circumference;
 
   return (
-    <div className="relative flex h-36 w-36 shrink-0 items-center justify-center">
-      <svg viewBox="0 0 110 110" className="h-full w-full -rotate-90">
+    <div className="relative flex h-32 w-32 shrink-0 items-center justify-center">
+      <svg viewBox="0 0 104 104" className="h-full w-full -rotate-90">
         <circle
-          cx="55"
-          cy="55"
+          cx="52"
+          cy="52"
           r={radius}
           fill="none"
           stroke="#F1F5F9"
-          strokeWidth="14"
+          strokeWidth="13"
         />
         {boys > 0 ? (
           <circle
-            cx="55"
-            cy="55"
+            cx="52"
+            cy="52"
             r={radius}
             fill="none"
             stroke="#477BC4"
-            strokeWidth="14"
+            strokeWidth="13"
             strokeDasharray={`${boysLen} ${circumference}`}
             strokeDashoffset={0}
           />
         ) : null}
         {girls > 0 ? (
           <circle
-            cx="55"
-            cy="55"
+            cx="52"
+            cy="52"
             r={radius}
             fill="none"
             stroke="#D96B8A"
-            strokeWidth="14"
+            strokeWidth="13"
             strokeDasharray={`${girlsLen} ${circumference}`}
             strokeDashoffset={-boysLen}
           />
         ) : null}
         {other > 0 ? (
           <circle
-            cx="55"
-            cy="55"
+            cx="52"
+            cy="52"
             r={radius}
             fill="none"
             stroke="#94A3B8"
-            strokeWidth="14"
+            strokeWidth="13"
             strokeDasharray={`${otherLen} ${circumference}`}
             strokeDashoffset={-(boysLen + girlsLen)}
           />
         ) : null}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="tabular-nums-jakarta text-xl font-bold text-[#29384C]">
+        <span className="tabular-nums-jakarta text-lg font-bold text-[#29384C]">
           {total}
         </span>
         <span className="text-[10px] font-medium text-[#64748B]">Students</span>
@@ -179,15 +292,90 @@ function GenderDonutChart({
   );
 }
 
+function MiniBarChart({
+  title,
+  items,
+  barColor,
+  valuePrefix = '',
+}: {
+  title: string;
+  items: Array<{ label: string; value: number }>;
+  barColor: string;
+  valuePrefix?: string;
+}) {
+  const maxVal = Math.max(1, ...items.map((i) => i.value));
+  return (
+    <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-xs">
+      <h3 className="text-xs font-bold text-[#29384C]">{title}</h3>
+      <div className="mt-4 flex h-32 items-end justify-between gap-2">
+        {items.map((item) => {
+          const heightPct = Math.max(6, Math.round((item.value / maxVal) * 100));
+          return (
+            <div
+              key={item.label}
+              className="flex flex-1 flex-col items-center gap-1.5"
+            >
+              <span className="tabular-nums-jakarta text-[10px] font-semibold text-[#64748B]">
+                {valuePrefix}
+                {item.value.toLocaleString('en-IN')}
+              </span>
+              <div className="flex h-20 w-full items-end justify-center rounded-md bg-[#F8FAFC] px-1">
+                <div
+                  className={cn('w-full max-w-[26px] rounded-t-md transition-all duration-300', barColor)}
+                  style={{ height: `${heightPct}%` }}
+                />
+              </div>
+              <span className="text-[10px] font-medium text-[#64748B]">
+                {item.label}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
+  { value: 'today', label: 'Today' },
+  { value: 'yesterday', label: 'Yesterday' },
+  { value: 'this_week', label: 'This Week' },
+  { value: 'this_month', label: 'This Month' },
+  { value: 'last_month', label: 'Last Month' },
+  { value: 'this_year', label: 'This Year' },
+  { value: 'custom', label: 'Custom Range' },
+];
+
 export default function AdminDashboardPage() {
   const { notifications } = useNotifications();
+  const prefersReducedMotion = useReducedMotion();
   const [data, setData] = useState<OpsStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const [datePreset, setDatePreset] = useState<DatePreset>('this_month');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+
+  // Interactive Hall Layout Modal
+  const [modalHall, setModalHall] = useState<HallOccupancyItem | null>(null);
+  const [hallSeatsData, setHallSeatsData] =
+    useState<AdminHallSeatsResponse | null>(null);
+  const [hallSeatsLoading, setHallSeatsLoading] = useState(false);
+  const [selectedCabin, setSelectedCabin] = useState<
+    AdminHallSeatsResponse['seats'][number] | null
+  >(null);
+
   const fetchStats = useCallback(async () => {
     try {
-      const res = await apiFetch<OpsStatsResponse>('/api/admin/ops/stats');
+      const params = new URLSearchParams({ datePreset });
+      if (datePreset === 'custom' && customFrom && customTo) {
+        params.set('from', customFrom);
+        params.set('to', customTo);
+      }
+      const res = await apiFetch<OpsStatsResponse>(
+        `/api/admin/ops/stats?${params.toString()}`,
+      );
       setData(res);
       setError('');
     } catch (err) {
@@ -199,7 +387,7 @@ export default function AdminDashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [datePreset, customFrom, customTo]);
 
   useEffect(() => {
     void fetchStats();
@@ -217,7 +405,35 @@ export default function AdminDashboardPage() {
     }
   }, [latestNotifId, fetchStats]);
 
+  const openHallModal = async (hall: HallOccupancyItem) => {
+    setModalHall(hall);
+    setSelectedCabin(null);
+    setHallSeatsLoading(true);
+    try {
+      const res = await apiFetch<AdminHallSeatsResponse>(
+        `/api/admin/ops/halls/${hall.id}/seats`,
+      );
+      setHallSeatsData(res);
+    } catch {
+      setHallSeatsData(null);
+    } finally {
+      setHallSeatsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!modalHall) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalHall(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [modalHall]);
+
   const s = data?.stats;
+  const fin = data?.financialOverview;
+  const mem = data?.membershipOverview;
+  const an = data?.analytics;
 
   return (
     <DashboardLayout title="Admin Dashboard" navItems={ADMIN_NAV_ITEMS}>
@@ -232,8 +448,8 @@ export default function AdminDashboardPage() {
           </div>
         ) : null}
 
-        {loading || !s ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {loading || !s || !fin || !mem || !an ? (
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div
                 key={i}
@@ -243,469 +459,953 @@ export default function AdminDashboardPage() {
           </div>
         ) : (
           <>
-            {/* 1. Overall Library Statistics */}
-            <section aria-label="Overall Library Statistics" className="space-y-3">
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
+            {/* 1. Library Overview */}
+            <section aria-label="Library Overview" className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold tracking-tight text-[#29384C]">
+                  Library Overview
+                </h2>
+                <span className="text-[11px] font-medium text-[#64748B]">
+                  Live PostgreSQL totals • {s.overallOccupancyPct}% occupied
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                 {[
                   {
-                    label: 'Total Registered Students',
+                    label: 'Registered Students',
                     value: s.totalStudents,
                     icon: Users,
                     tone: 'bg-[#E4EDFA] text-[#477BC4]',
                   },
                   {
-                    label: 'Completed Student Profiles',
-                    value: s.completedProfiles,
+                    label: 'Active Students',
+                    value: s.totalActiveStudents,
+                    icon: UserCheck,
+                    tone: 'bg-[#ECFDF5] text-[#059669]',
+                  },
+                  {
+                    label: 'Male Students',
+                    value: s.registeredBoys,
+                    icon: Users,
+                    tone: 'bg-[#F4F8FF] text-[#477BC4]',
+                  },
+                  {
+                    label: 'Female Students',
+                    value: s.registeredGirls,
+                    icon: Users,
+                    tone: 'bg-[#FCE7F3] text-[#BE185D]',
+                  },
+                  {
+                    label: 'Total Cabins',
+                    value: s.totalSeats,
+                    icon: Building2,
+                    tone: 'bg-[#E4EDFA] text-[#477BC4]',
+                  },
+                  {
+                    label: 'Allocated Cabins',
+                    value: s.confirmedOccupiedSeats,
+                    icon: Armchair,
+                    tone: 'bg-[#FEE2E2] text-[#DC2626]',
+                  },
+                  {
+                    label: 'Available Cabins',
+                    value: s.availableSeats,
                     icon: CheckCircle2,
                     tone: 'bg-[#ECFDF5] text-[#059669]',
                   },
                   {
-                    label: 'Incomplete Student Profiles',
-                    value: s.incompleteProfiles,
+                    label: 'Temporarily Reserved',
+                    value: s.tempReservedSeats,
                     icon: Clock,
+                    tone: 'bg-[#FEF3C7] text-[#D97706]',
+                  },
+                  {
+                    label: 'Pending Bookings',
+                    value: s.pendingBookingRequests,
+                    icon: CalendarCheck,
                     tone: 'bg-[#FEF3C7] text-[#B45309]',
                   },
                   {
-                    label: 'New Registrations This Month',
-                    value: s.newRegistrationsThisMonth,
-                    icon: CalendarPlus,
-                    tone: 'bg-[#F1EDFA] text-[#5B4BB7]',
+                    label: 'Pending Approvals',
+                    value: s.pendingVerifications,
+                    icon: BadgeCheck,
+                    tone: 'bg-[#FEF3C7] text-[#D97706]',
+                  },
+                  {
+                    label: 'Active Memberships',
+                    value: s.activeMemberships,
+                    icon: Award,
+                    tone: 'bg-[#ECFDF5] text-[#059669]',
+                  },
+                  {
+                    label: 'Expired Memberships',
+                    value: s.expiredMemberships,
+                    icon: Lock,
+                    tone: 'bg-[#FEE2E2] text-[#B91C1C]',
+                  },
+                  {
+                    label: 'Expiring Within 7d',
+                    value: s.expiringMemberships,
+                    icon: Clock,
+                    tone: 'bg-[#FFFBEB] text-[#B45309]',
                   },
                 ].map((card) => {
                   const Icon = card.icon;
                   return (
                     <div
                       key={card.label}
-                      className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-[0_6px_18px_rgba(41,56,76,0.03)]"
+                      className="flex items-center gap-3 rounded-[16px] border border-[#E3EAF2] bg-[#FFFFFF] p-3.5 shadow-xs transition-shadow hover:shadow-sm"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`flex h-9 w-9 items-center justify-center rounded-xl ${card.tone}`}
-                        >
-                          <Icon className="h-4.5 w-4.5" aria-hidden="true" />
-                        </span>
-                        <span className="tabular-nums-jakarta text-2xl font-bold text-[#29384C]">
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${card.tone}`}
+                      >
+                        <Icon className="h-4 w-4" aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] font-medium text-[#64748B]">
+                          {card.label}
+                        </p>
+                        <p className="tabular-nums-jakarta mt-0.5 text-lg font-bold text-[#29384C]">
                           <AnimatedCounter target={card.value} />
-                        </span>
+                        </p>
                       </div>
-                      <p className="mt-2.5 text-xs font-medium text-[#64748B]">
-                        {card.label}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 2. Pending Administrative Actions */}
+            <section
+              aria-label="Pending Administrative Actions"
+              className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs"
+            >
+              <div className="mb-3.5 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#29384C]">
+                  Pending Administrative Actions
+                </h2>
+                <span className="text-[11px] font-medium text-[#64748B]">
+                  Click any item to review
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  {
+                    label: 'Pending Seat Booking Requests',
+                    count: s.pendingBookingRequests,
+                    to: '/admin/bookings',
+                    tone: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
+                  },
+                  {
+                    label: 'Pending Cash Payment Approvals',
+                    count: s.pendingCashApprovals,
+                    to: '/admin/payment-approvals',
+                    tone: 'text-[#D97706] bg-[#FEF3C7]/60 border-[#FDE68A]',
+                  },
+                  {
+                    label: 'Pending UPI Payment Approvals',
+                    count: s.pendingUpiApprovals,
+                    to: '/admin/payment-approvals',
+                    tone: 'text-[#477BC4] bg-[#F4F8FF] border-[#D4E2F4]',
+                  },
+                  {
+                    label: 'Pending Membership Renewals',
+                    count: s.pendingRenewalRequests,
+                    to: '/admin/bookings',
+                    tone: 'text-[#5B4BB7] bg-[#F1EDFA] border-[#DDD6FE]',
+                  },
+                  {
+                    label: 'Upcoming Membership Expirations',
+                    count: s.expiringMemberships,
+                    to: '/admin/bookings',
+                    tone: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
+                  },
+                  {
+                    label: 'Unread Admin Notifications',
+                    count: s.unreadAdminNotifications,
+                    to: '/admin/notifications',
+                    tone: 'text-[#477BC4] bg-[#E4EDFA]/70 border-[#D4E2F4]',
+                  },
+                ].map((action) => (
+                  <Link
+                    key={action.label}
+                    to={action.to}
+                    className="group flex items-center justify-between gap-3 rounded-xl border border-[#E3EAF2] bg-[#FAFBFD] px-4 py-3 transition-colors hover:border-[#477BC4]/45 hover:bg-[#F4F8FF]"
+                  >
+                    <span className="text-xs font-semibold text-[#29384C] group-hover:text-[#477BC4]">
+                      {action.label}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <span
+                        className={cn(
+                          'tabular-nums-jakarta rounded-full border px-2.5 py-0.5 text-xs font-bold',
+                          action.tone,
+                        )}
+                      >
+                        {action.count}
+                      </span>
+                      <ArrowRight className="h-3.5 w-3.5 text-[#94A3B8] transition-transform group-hover:translate-x-0.5 group-hover:text-[#477BC4]" />
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+
+            {/* 3. Hall-Wise Seat Information */}
+            <section
+              aria-label="Hall-Wise Seat Information"
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#29384C]">
+                  Hall-Wise Seat Information
+                </h2>
+                <Link
+                  to="/admin/halls"
+                  className="text-xs font-semibold text-[#477BC4] hover:underline"
+                >
+                  Full Hall Management →
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {data.halls.map((hall) => {
+                  const isCombined = hall.genderEligibility === 'BOYS_AND_GIRLS';
+                  const isBoys = hall.genderEligibility === 'BOYS_ONLY';
+                  return (
+                    <div
+                      key={hall.id}
+                      className="flex flex-col justify-between rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-[11px] font-bold tracking-wide text-[#477BC4] uppercase">
+                              {hall.code} •{' '}
+                              {isCombined
+                                ? 'Combined Study Hall'
+                                : isBoys
+                                  ? 'Boys Only'
+                                  : 'Girls Only'}
+                            </p>
+                            <h3 className="mt-0.5 text-base font-bold text-[#29384C]">
+                              {hall.name}
+                            </h3>
+                          </div>
+                          <span className="tabular-nums-jakarta rounded-full bg-[#E4EDFA] px-2.5 py-0.5 text-xs font-bold text-[#477BC4]">
+                            {hall.occupancyPct}% Occupied
+                          </span>
+                        </div>
+
+                        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                          <div
+                            className="h-full rounded-full bg-[#477BC4] transition-all duration-500"
+                            style={{ width: `${hall.occupancyPct}%` }}
+                          />
+                        </div>
+
+                        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                            <dt className="text-[#64748B]">Total Cabins</dt>
+                            <dd className="tabular-nums-jakarta font-bold text-[#29384C]">
+                              {hall.totalCabins}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                            <dt className="text-[#64748B]">Allocated</dt>
+                            <dd className="tabular-nums-jakarta font-bold text-[#DC2626]">
+                              {hall.confirmedBookedCabins}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                            <dt className="text-[#64748B]">Available</dt>
+                            <dd className="tabular-nums-jakarta font-bold text-[#059669]">
+                              {hall.availableCabins}
+                            </dd>
+                          </div>
+                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                            <dt className="text-[#64748B]">Temp Reserved</dt>
+                            <dd className="tabular-nums-jakarta font-bold text-[#D97706]">
+                              {hall.tempReservedCabins}
+                            </dd>
+                          </div>
+                          {isCombined ? (
+                            <>
+                              <div className="flex justify-between pt-0.5">
+                                <dt className="text-[#64748B]">
+                                  Male Students
+                                </dt>
+                                <dd className="tabular-nums-jakarta font-semibold text-[#477BC4]">
+                                  {hall.boysActiveBookings}
+                                </dd>
+                              </div>
+                              <div className="flex justify-between pt-0.5">
+                                <dt className="text-[#64748B]">
+                                  Female Students
+                                </dt>
+                                <dd className="tabular-nums-jakarta font-semibold text-[#BE185D]">
+                                  {hall.girlsActiveBookings}
+                                </dd>
+                              </div>
+                            </>
+                          ) : null}
+                        </dl>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void openHallModal(hall)}
+                        className="mt-4 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#D4E2F4] bg-[#F4F8FF] px-3.5 py-2 text-xs font-semibold text-[#477BC4] transition-colors hover:bg-[#477BC4] hover:text-white"
+                      >
+                        <Armchair className="h-3.5 w-3.5" />
+                        <span>View Hall Layout</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* 4. Financial Overview */}
+            <section
+              aria-label="Financial Overview"
+              className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs"
+            >
+              <div className="flex flex-col justify-between gap-3 border-b border-[#E3EAF2] pb-4 lg:flex-row lg:items-center">
+                <div>
+                  <h2 className="text-sm font-bold text-[#29384C]">
+                    Financial Overview
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-[#64748B]">
+                    Verified collections only ({fin.appliedRange.fromIso} to{' '}
+                    {fin.appliedRange.toIso})
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {DATE_PRESETS.map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setDatePreset(p.value)}
+                      className={cn(
+                        'cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors',
+                        datePreset === p.value
+                          ? 'bg-[#477BC4] text-white'
+                          : 'border border-[#E3EAF2] bg-[#FAFBFD] text-[#64748B] hover:bg-[#F4F8FF]',
+                      )}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {datePreset === 'custom' ? (
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/60 p-3 text-xs">
+                  <label className="flex items-center gap-1.5 font-medium text-[#29384C]">
+                    <Calendar className="h-3.5 w-3.5 text-[#477BC4]" />
+                    From:
+                    <input
+                      type="date"
+                      value={customFrom}
+                      onChange={(e) => setCustomFrom(e.target.value)}
+                      className="rounded-lg border border-[#E3EAF2] bg-white px-2.5 py-1 text-xs"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 font-medium text-[#29384C]">
+                    To:
+                    <input
+                      type="date"
+                      value={customTo}
+                      onChange={(e) => setCustomTo(e.target.value)}
+                      className="rounded-lg border border-[#E3EAF2] bg-white px-2.5 py-1 text-xs"
+                    />
+                  </label>
+                </div>
+              ) : null}
+
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {[
+                  {
+                    label: 'Total Revenue (All-Time)',
+                    val: formatInr(fin.totalRevenuePaise),
+                    icon: IndianRupee,
+                    tone: 'text-[#059669] bg-[#ECFDF5]',
+                  },
+                  {
+                    label: 'Current Month Revenue',
+                    val: formatInr(fin.currentMonthRevenuePaise),
+                    icon: TrendingUp,
+                    tone: 'text-[#477BC4] bg-[#E4EDFA]',
+                  },
+                  {
+                    label: "Today's Revenue",
+                    val: formatInr(fin.todayRevenuePaise),
+                    icon: IndianRupee,
+                    tone: 'text-[#477BC4] bg-[#F4F8FF]',
+                  },
+                  {
+                    label: 'Cash Payments (Range)',
+                    val: `${formatInr(fin.totalCashPaymentsPaise)} (${fin.totalCashCount})`,
+                    icon: Banknote,
+                    tone: 'text-[#059669] bg-[#ECFDF5]',
+                  },
+                  {
+                    label: 'UPI Payments (Range)',
+                    val: `${formatInr(fin.totalUpiPaymentsPaise)} (${fin.totalUpiCount})`,
+                    icon: CreditCard,
+                    tone: 'text-[#477BC4] bg-[#E4EDFA]',
+                  },
+                  {
+                    label: 'Approved Payments',
+                    val: `${formatInr(fin.totalApprovedPaymentsPaise)} (${fin.totalApprovedCount})`,
+                    icon: CheckCircle2,
+                    tone: 'text-[#059669] bg-[#ECFDF5]',
+                  },
+                  {
+                    label: 'Pending Payment Amount',
+                    val: formatInr(fin.pendingPaymentAmountPaise),
+                    icon: Clock,
+                    tone: 'text-[#D97706] bg-[#FEF3C7]',
+                  },
+                  {
+                    label: 'Security Deposits Held',
+                    val: formatInr(fin.totalSecurityDepositsPaise),
+                    icon: ShieldCheck,
+                    tone: 'text-[#5B4BB7] bg-[#F1EDFA]',
+                  },
+                  {
+                    label: 'Refunded Amount',
+                    val: formatInr(fin.refundedAmountPaise),
+                    icon: RefreshCw,
+                    tone: 'text-[#DC2626] bg-[#FEE2E2]',
+                  },
+                  {
+                    label: 'Renewal Revenue (Range)',
+                    val: formatInr(fin.renewalRevenuePaise),
+                    icon: Award,
+                    tone: 'text-[#477BC4] bg-[#E4EDFA]',
+                  },
+                ].map((f) => {
+                  const Icon = f.icon;
+                  return (
+                    <div
+                      key={f.label}
+                      className="rounded-xl border border-[#E3EAF2] bg-[#FAFBFD] p-3.5"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${f.tone}`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </span>
+                        <p className="truncate text-[11px] font-medium text-[#64748B]">
+                          {f.label}
+                        </p>
+                      </div>
+                      <p className="tabular-nums-jakarta mt-2 text-sm font-bold text-[#29384C]">
+                        {f.val}
                       </p>
                     </div>
                   );
                 })}
               </div>
+            </section>
 
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
-                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <Building2 className="h-4 w-4 text-[#477BC4]" />
-                    <span className="tabular-nums-jakarta text-xl font-bold text-[#29384C]">
-                      <AnimatedCounter target={s.totalSeats} />
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-medium text-[#64748B]">
-                    Total Library Capacity
-                  </p>
-                </div>
-
-                <div className="rounded-[18px] border border-[#86CFA3]/60 bg-[#F2FBF6] p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <Armchair className="h-4 w-4 text-[#1B5E3A]" />
-                    <span className="tabular-nums-jakarta text-xl font-bold text-[#1B5E3A]">
-                      <AnimatedCounter target={s.availableSeats} />
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-medium text-[#1B5E3A]">
-                    Available Cabins
-                  </p>
-                </div>
-
-                <div className="rounded-[18px] border border-[#F2A2AA]/60 bg-[#FFF1F2] p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <UserCheck className="h-4 w-4 text-[#9F1239]" />
-                    <span className="tabular-nums-jakarta text-xl font-bold text-[#9F1239]">
-                      <AnimatedCounter target={s.confirmedOccupiedSeats} />
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-medium text-[#9F1239]">
-                    Confirmed Occupied Cabins
-                  </p>
-                </div>
-
-                <div className="rounded-[18px] border border-[#F5B971]/60 bg-[#FFF7ED] p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <Clock className="h-4 w-4 text-[#9A4A0E]" />
-                    <span className="tabular-nums-jakarta text-xl font-bold text-[#9A4A0E]">
-                      <AnimatedCounter target={s.tempReservedSeats} />
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-medium text-[#9A4A0E]">
-                    Temporarily Reserved
-                  </p>
-                </div>
-
-                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#F8FAFC] p-4 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <Lock className="h-4 w-4 text-[#64748B]" />
-                    <span className="tabular-nums-jakarta text-xl font-bold text-[#475569]">
-                      <AnimatedCounter target={s.maintenanceSeats} />
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] font-medium text-[#64748B]">
-                    Blocked / Unavailable
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4">
-                  <p className="text-[11px] font-medium text-[#64748B]">
-                    Overall Occupancy
-                  </p>
-                  <p className="tabular-nums-jakarta mt-1 text-2xl font-bold text-[#477BC4]">
-                    {s.overallOccupancyPct}%
-                  </p>
-                </div>
-                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4">
-                  <p className="text-[11px] font-medium text-[#64748B]">
-                    Active Memberships
-                  </p>
-                  <p className="tabular-nums-jakarta mt-1 text-2xl font-bold text-[#29384C]">
-                    <AnimatedCounter target={s.activeMemberships} />
-                  </p>
-                </div>
-                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4">
-                  <p className="text-[11px] font-medium text-[#64748B]">
-                    Expiring Within 7 Days
-                  </p>
-                  <p className="tabular-nums-jakarta mt-1 text-2xl font-bold text-[#D97706]">
-                    <AnimatedCounter target={s.expiringMemberships} />
-                  </p>
-                </div>
+            {/* 5. Membership Overview */}
+            <section
+              aria-label="Membership Overview"
+              className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs"
+            >
+              <div className="mb-3.5 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#29384C]">
+                  Membership Overview
+                </h2>
                 <Link
-                  to="/admin/payments"
-                  className="rounded-[18px] border border-[#E3EAF2] bg-[#F4F8FF]/80 p-4 transition-colors hover:border-[#477BC4]"
+                  to="/admin/plans"
+                  className="text-xs font-semibold text-[#477BC4] hover:underline"
                 >
-                  <p className="text-[11px] font-semibold text-[#477BC4]">
-                    Pending Payment Verifications
-                  </p>
-                  <p className="tabular-nums-jakarta mt-1 text-2xl font-bold text-[#29384C]">
-                    <AnimatedCounter target={s.pendingVerifications} />
-                  </p>
+                  Manage Plans →
                 </Link>
               </div>
-            </section>
-
-            {/* 2. Hall-wise Occupancy Overview (3 Side-by-Side Cards on Desktop) */}
-            <section aria-label="Hall-wise Occupancy Overview" className="space-y-3">
-              <h2 className="text-sm font-bold text-[#29384C]">
-                Hall-wise Occupancy Overview
-              </h2>
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                {data.halls.map((h) => {
-                  const badgeLabel =
-                    h.genderEligibility === 'BOYS_AND_GIRLS'
-                      ? 'Combined • Boys & Girls'
-                      : h.genderEligibility === 'BOYS_ONLY'
-                        ? 'Boys Only'
-                        : 'Girls Only';
-
-                  return (
-                    <div
-                      key={h.id}
-                      className="flex flex-col rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-[0_6px_18px_rgba(41,56,76,0.03)]"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <span className="text-[11px] font-bold text-[#477BC4]">
-                            {h.code}
-                          </span>
-                          <h3 className="text-base font-bold text-[#29384C]">
-                            {h.name}
-                          </h3>
-                          <p className="text-[11px] text-[#64748B]">
-                            {badgeLabel}
-                          </p>
-                        </div>
-                        <span className="rounded-xl bg-[#F4F8FF] px-2.5 py-1 text-xs font-bold text-[#477BC4]">
-                          {h.occupancyPct}% Occupied
-                        </span>
-                      </div>
-
-                      {/* Occupancy Progress Bar */}
-                      <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
-                        <div
-                          className="h-full rounded-full bg-[#477BC4] transition-all duration-300"
-                          style={{ width: `${h.occupancyPct}%` }}
-                        />
-                      </div>
-
-                      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                        <div className="flex justify-between">
-                          <dt className="text-[#64748B]">Total Cabins</dt>
-                          <dd className="font-bold text-[#29384C]">
-                            {h.totalCabins}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt className="text-[#1B5E3A]">Available</dt>
-                          <dd className="font-bold text-[#1B5E3A]">
-                            {h.availableCabins}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt className="text-[#9F1239]">Confirmed</dt>
-                          <dd className="font-bold text-[#9F1239]">
-                            {h.confirmedBookedCabins}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt className="text-[#9A4A0E]">Temp Reserved</dt>
-                          <dd className="font-bold text-[#9A4A0E]">
-                            {h.tempReservedCabins}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt className="text-[#64748B]">Blocked</dt>
-                          <dd className="font-bold text-[#64748B]">
-                            {h.blockedCabins}
-                          </dd>
-                        </div>
-                        <div className="flex justify-between">
-                          <dt className="text-[#64748B]">Remaining</dt>
-                          <dd className="font-bold text-[#29384C]">
-                            {h.remainingCapacity}
-                          </dd>
-                        </div>
-                      </dl>
-
-                      {/* Active Bookings Gender Breakdown */}
-                      <div className="mt-4 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] px-3 py-2.5 text-[11px]">
-                        <p className="font-semibold text-[#29384C]">
-                          Active Confirmed Bookings by Gender
-                        </p>
-                        <div className="mt-1 flex flex-wrap gap-3 text-[#64748B]">
-                          {h.genderEligibility !== 'GIRLS_ONLY' ? (
-                            <span>
-                              Boys:{' '}
-                              <strong className="text-[#477BC4]">
-                                {h.boysActiveBookings}
-                              </strong>
-                            </span>
-                          ) : null}
-                          {h.genderEligibility !== 'BOYS_ONLY' ? (
-                            <span>
-                              Girls:{' '}
-                              <strong className="text-[#D96B8A]">
-                                {h.girlsActiveBookings}
-                              </strong>
-                            </span>
-                          ) : null}
-                          {h.otherActiveBookings > 0 ? (
-                            <span>
-                              Other/Undisclosed:{' '}
-                              <strong className="text-[#29384C]">
-                                {h.otherActiveBookings}
-                              </strong>
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <Link
-                        to={`/admin/halls?hallId=${h.id}`}
-                        className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#3A68A9]"
-                      >
-                        View Hall Layout
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </div>
-                  );
-                })}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                {[
+                  {
+                    label: 'Active Memberships',
+                    val: mem.activeMemberships,
+                    to: '/admin/bookings',
+                    tone: 'border-[#BBF7D0] bg-[#ECFDF5]/60 text-[#15803D]',
+                  },
+                  {
+                    label: 'Monthly Plans (1M)',
+                    val: mem.monthlyMemberships,
+                    to: '/admin/bookings',
+                    tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
+                  },
+                  {
+                    label: 'Three-Month Plans (3M)',
+                    val: mem.threeMonthMemberships,
+                    to: '/admin/bookings',
+                    tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
+                  },
+                  {
+                    label: 'Six-Month Plans (6M)',
+                    val: mem.sixMonthMemberships,
+                    to: '/admin/bookings',
+                    tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
+                  },
+                  {
+                    label: 'Custom Memberships',
+                    val: mem.customMemberships,
+                    to: '/admin/plans',
+                    tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
+                  },
+                  {
+                    label: 'Expiring Today',
+                    val: mem.expiringToday,
+                    to: '/admin/bookings',
+                    tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
+                  },
+                  {
+                    label: 'Expiring Within 3 Days',
+                    val: mem.expiringWithin3Days,
+                    to: '/admin/bookings',
+                    tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
+                  },
+                  {
+                    label: 'Expiring Within 7 Days',
+                    val: mem.expiringWithin7Days,
+                    to: '/admin/bookings',
+                    tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
+                  },
+                  {
+                    label: 'Expired Memberships',
+                    val: mem.expiredMemberships,
+                    to: '/admin/bookings',
+                    tone: 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
+                  },
+                  {
+                    label: 'Pending Renewals',
+                    val: mem.pendingRenewalRequests,
+                    to: '/admin/bookings',
+                    tone: 'border-[#DDD6FE] bg-[#F1EDFA] text-[#5B4BB7]',
+                  },
+                ].map((m) => (
+                  <Link
+                    key={m.label}
+                    to={m.to}
+                    className={cn(
+                      'rounded-xl border p-3.5 transition-colors hover:border-[#477BC4]',
+                      m.tone,
+                    )}
+                  >
+                    <p className="text-[11px] font-medium opacity-85">
+                      {m.label}
+                    </p>
+                    <p className="tabular-nums-jakarta mt-1 text-lg font-bold">
+                      {m.val}
+                    </p>
+                  </Link>
+                ))}
               </div>
             </section>
 
-            {/* 3. Student Gender Analytics & Hall Capacity Comparison */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              {/* Student Gender Overview + Donut Chart */}
-              <section
-                aria-label="Student Gender Overview"
-                className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-6"
-              >
+            {/* 6. Reports & Analytics Charts (Real PostgreSQL Data) */}
+            <section aria-label="Reports and Analytics" className="space-y-4">
+              <div className="flex items-center justify-between">
                 <h2 className="text-sm font-bold text-[#29384C]">
-                  Student Gender Analytics
+                  Reports &amp; Analytics
                 </h2>
-                <p className="mt-0.5 text-[11px] text-[#64748B]">
-                  Registered student distribution vs. active memberships and
-                  bookings.
-                </p>
+                <Link
+                  to="/admin/reports"
+                  className="text-xs font-semibold text-[#477BC4] hover:underline"
+                >
+                  Export Detailed Reports →
+                </Link>
+              </div>
 
-                <div className="mt-5 flex flex-col items-center gap-6 sm:flex-row">
-                  <GenderDonutChart
-                    boys={s.registeredBoys}
-                    girls={s.registeredGirls}
-                    other={s.registeredOtherGender}
-                  />
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                <MiniBarChart
+                  title="Monthly Revenue (Last 6 Months)"
+                  items={an.monthlyRevenue.map((r) => ({
+                    label: r.month,
+                    value: r.revenueInr,
+                  }))}
+                  barColor="bg-[#477BC4]"
+                  valuePrefix="₹"
+                />
+                <MiniBarChart
+                  title="Monthly Student Registrations"
+                  items={an.monthlyRegistrations.map((r) => ({
+                    label: r.month,
+                    value: r.count,
+                  }))}
+                  barColor="bg-[#059669]"
+                />
+                <MiniBarChart
+                  title="Monthly Booking Trends"
+                  items={an.monthlyBookings.map((r) => ({
+                    label: r.month,
+                    value: r.count,
+                  }))}
+                  barColor="bg-[#5B4BB7]"
+                />
+              </div>
 
-                  <div className="w-full flex-1 space-y-2 text-xs">
-                    <div className="flex items-center justify-between rounded-lg bg-[#F4F8FF] px-3 py-1.5">
-                      <span className="font-medium text-[#29384C]">
-                        Total Registered Boys
-                      </span>
-                      <span className="font-bold text-[#477BC4]">
-                        {s.registeredBoys}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-[#FFF1F2] px-3 py-1.5">
-                      <span className="font-medium text-[#29384C]">
-                        Total Registered Girls
-                      </span>
-                      <span className="font-bold text-[#D96B8A]">
-                        {s.registeredGirls}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-lg bg-[#F8FAFC] px-3 py-1.5">
-                      <span className="font-medium text-[#64748B]">
-                        Other / Undisclosed Gender
-                      </span>
-                      <span className="font-bold text-[#475569]">
-                        {s.registeredOtherGender}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
-                      <div className="rounded-lg border border-[#E3EAF2] p-2">
-                        <p className="text-[#64748B]">Boys w/ Membership</p>
-                        <p className="font-bold text-[#29384C]">
-                          {s.boysWithActiveMemberships}
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-[#E3EAF2] p-2">
-                        <p className="text-[#64748B]">Girls w/ Membership</p>
-                        <p className="font-bold text-[#29384C]">
-                          {s.girlsWithActiveMemberships}
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-[#E3EAF2] p-2">
-                        <p className="text-[#64748B]">Boys w/o Booking</p>
-                        <p className="font-bold text-[#475569]">
-                          {s.boysWithoutActiveBookings}
-                        </p>
-                      </div>
-                      <div className="rounded-lg border border-[#E3EAF2] p-2">
-                        <p className="text-[#64748B]">Girls w/o Booking</p>
-                        <p className="font-bold text-[#475569]">
-                          {s.girlsWithoutActiveBookings}
-                        </p>
-                      </div>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                {/* Male vs Female Distribution */}
+                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-xs">
+                  <h3 className="text-xs font-bold text-[#29384C]">
+                    Male &amp; Female Student Distribution
+                  </h3>
+                  <div className="mt-4 flex items-center gap-4">
+                    <GenderDonutChart
+                      boys={s.registeredBoys}
+                      girls={s.registeredGirls}
+                      other={s.registeredOtherGender}
+                    />
+                    <div className="space-y-2 text-xs">
+                      <p className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#477BC4]" />
+                        <span className="text-[#64748B]">Male:</span>
+                        <span className="tabular-nums-jakarta font-bold text-[#29384C]">
+                          {s.registeredBoys}
+                        </span>
+                      </p>
+                      <p className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#D96B8A]" />
+                        <span className="text-[#64748B]">Female:</span>
+                        <span className="tabular-nums-jakarta font-bold text-[#29384C]">
+                          {s.registeredGirls}
+                        </span>
+                      </p>
+                      <p className="flex items-center gap-2">
+                        <span className="h-2.5 w-2.5 rounded-full bg-[#94A3B8]" />
+                        <span className="text-[#64748B]">Other:</span>
+                        <span className="tabular-nums-jakarta font-bold text-[#29384C]">
+                          {s.registeredOtherGender}
+                        </span>
+                      </p>
                     </div>
                   </div>
                 </div>
-              </section>
 
-              {/* Hall Capacity Comparison (Horizontal Stacked Bar Chart) */}
-              <section
-                aria-label="Hall Capacity Comparison"
-                className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-[#29384C]">
-                      Hall Capacity Comparison
-                    </h2>
-                    <p className="mt-0.5 text-[11px] text-[#64748B]">
-                      Total: {s.totalSeats} Cabins across {s.totalHalls} Halls
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2.5 text-[10px] font-medium text-[#64748B]">
-                    <span className="inline-flex items-center gap-1">
-                      <span className="h-2.5 w-2.5 rounded-xs bg-[#86CFA3]" />
-                      Available
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="h-2.5 w-2.5 rounded-xs bg-[#F2A2AA]" />
-                      Confirmed
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="h-2.5 w-2.5 rounded-xs bg-[#F5B971]" />
-                      Reserved
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span className="h-2.5 w-2.5 rounded-xs bg-[#D1D5DB]" />
-                      Blocked
-                    </span>
-                  </div>
-                </div>
-
-                <div className="mt-5 space-y-5">
-                  {data.halls.map((h) => {
-                    const tot = h.totalCabins || 1;
-                    const availPct = (h.availableCabins / tot) * 100;
-                    const confPct = (h.confirmedBookedCabins / tot) * 100;
-                    const tempPct = (h.tempReservedCabins / tot) * 100;
-                    const blockPct = (h.blockedCabins / tot) * 100;
-
+                {/* Cash vs UPI Payments */}
+                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-xs">
+                  <h3 className="text-xs font-bold text-[#29384C]">
+                    Cash vs UPI Payments (Selected Range)
+                  </h3>
+                  {(() => {
+                    const total = an.cashVsUpi.cashInr + an.cashVsUpi.upiInr;
+                    const cashPct =
+                      total > 0
+                        ? Math.round((an.cashVsUpi.cashInr / total) * 100)
+                        : 0;
+                    const upiPct = total > 0 ? 100 - cashPct : 0;
                     return (
-                      <div key={h.id} className="space-y-1.5">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-[#29384C]">
-                            {h.name}{' '}
-                            <span className="font-normal text-[#64748B]">
-                              ({h.totalCabins})
+                      <div className="mt-4 space-y-3 text-xs">
+                        <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                          {cashPct > 0 ? (
+                            <div
+                              className="h-full bg-[#059669]"
+                              style={{ width: `${cashPct}%` }}
+                            />
+                          ) : null}
+                          {upiPct > 0 ? (
+                            <div
+                              className="h-full bg-[#477BC4]"
+                              style={{ width: `${upiPct}%` }}
+                            />
+                          ) : null}
+                        </div>
+                        <div className="space-y-1.5">
+                          <div className="flex justify-between">
+                            <span className="text-[#64748B]">
+                              Cash ({an.cashVsUpi.cashCount} txns)
                             </span>
+                            <span className="tabular-nums-jakarta font-bold text-[#059669]">
+                              ₹{an.cashVsUpi.cashInr.toLocaleString('en-IN')} (
+                              {cashPct}%)
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-[#64748B]">
+                              UPI ({an.cashVsUpi.upiCount} txns)
+                            </span>
+                            <span className="tabular-nums-jakarta font-bold text-[#477BC4]">
+                              ₹{an.cashVsUpi.upiInr.toLocaleString('en-IN')} (
+                              {upiPct}%)
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Membership Plan Distribution */}
+                <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-4 shadow-xs">
+                  <h3 className="text-xs font-bold text-[#29384C]">
+                    Active Membership Plan Distribution
+                  </h3>
+                  {an.planDistribution.length === 0 ? (
+                    <p className="mt-6 text-center text-xs text-[#94A3B8]">
+                      No active memberships yet.
+                    </p>
+                  ) : (
+                    <div className="mt-3 space-y-2.5 text-xs">
+                      {an.planDistribution.map((plan) => {
+                        const pct =
+                          s.activeMemberships > 0
+                            ? Math.round(
+                                (plan.count / s.activeMemberships) * 100,
+                              )
+                            : 0;
+                        return (
+                          <div key={plan.name}>
+                            <div className="flex justify-between font-medium">
+                              <span className="truncate text-[#29384C]">
+                                {plan.name}
+                              </span>
+                              <span className="tabular-nums-jakarta text-[#477BC4]">
+                                {plan.count} ({pct}%)
+                              </span>
+                            </div>
+                            <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                              <div
+                                className="h-full rounded-full bg-[#477BC4]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Hall-Wise Occupancy Comparison */}
+              <div className="rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
+                <h3 className="text-xs font-bold text-[#29384C]">
+                  Hall-Wise Occupancy Comparison ({s.totalSeats} Total Cabins)
+                </h3>
+                <div className="mt-4 space-y-3">
+                  {data.halls.map((h) => {
+                    const total = Math.max(1, h.totalCabins);
+                    const availPct = (h.availableCabins / total) * 100;
+                    const confPct = (h.confirmedBookedCabins / total) * 100;
+                    const tempPct = (h.tempReservedCabins / total) * 100;
+                    const blockPct = (h.blockedCabins / total) * 100;
+                    return (
+                      <div key={h.id}>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-semibold text-[#29384C]">
+                            {h.code} — {h.name}
                           </span>
-                          <span className="font-bold text-[#477BC4]">
-                            {h.occupancyPct}% occupied
+                          <span className="tabular-nums-jakarta text-[11px] text-[#64748B]">
+                            {h.confirmedBookedCabins}/{h.totalCabins} allocated (
+                            {h.occupancyPct}%)
                           </span>
                         </div>
-
-                        <div className="flex h-5 w-full overflow-hidden rounded-lg border border-[#E3EAF2] bg-[#F8FAFC]">
-                          {h.confirmedBookedCabins > 0 ? (
-                            <div
-                              style={{ width: `${confPct}%` }}
-                              title={`Confirmed: ${h.confirmedBookedCabins}`}
-                              className="h-full bg-[#F2A2AA] transition-all duration-300"
-                            />
-                          ) : null}
-                          {h.tempReservedCabins > 0 ? (
-                            <div
-                              style={{ width: `${tempPct}%` }}
-                              title={`Reserved: ${h.tempReservedCabins}`}
-                              className="h-full bg-[#F5B971] transition-all duration-300"
-                            />
-                          ) : null}
-                          {h.blockedCabins > 0 ? (
-                            <div
-                              style={{ width: `${blockPct}%` }}
-                              title={`Blocked: ${h.blockedCabins}`}
-                              className="h-full bg-[#D1D5DB] transition-all duration-300"
-                            />
-                          ) : null}
-                          {h.availableCabins > 0 ? (
-                            <div
-                              style={{ width: `${availPct}%` }}
-                              title={`Available: ${h.availableCabins}`}
-                              className="h-full bg-[#86CFA3] transition-all duration-300"
-                            />
-                          ) : null}
-                        </div>
-
-                        <div className="flex flex-wrap gap-3 text-[10px] text-[#64748B]">
-                          <span>Available: {h.availableCabins}</span>
-                          <span>Confirmed: {h.confirmedBookedCabins}</span>
-                          <span>Reserved: {h.tempReservedCabins}</span>
-                          <span>Blocked: {h.blockedCabins}</span>
+                        <div className="mt-1.5 flex h-3 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+                          <div
+                            className="bg-[#EDA4A4]"
+                            style={{ width: `${confPct}%` }}
+                            title={`Confirmed: ${h.confirmedBookedCabins}`}
+                          />
+                          <div
+                            className="bg-[#F5B971]"
+                            style={{ width: `${tempPct}%` }}
+                            title={`Reserved: ${h.tempReservedCabins}`}
+                          />
+                          <div
+                            className="bg-[#86CFA3]"
+                            style={{ width: `${availPct}%` }}
+                            title={`Available: ${h.availableCabins}`}
+                          />
+                          <div
+                            className="bg-[#CBD5E1]"
+                            style={{ width: `${blockPct}%` }}
+                            title={`Blocked: ${h.blockedCabins}`}
+                          />
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </section>
-            </div>
+              </div>
+            </section>
           </>
         )}
       </div>
+
+      {/* Interactive Hall Layout & Cabin Student Detail Modal */}
+      <AnimatePresence>
+        {modalHall ? (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-hall-modal-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setModalHall(null)}
+              className="fixed inset-0 bg-[#29384C]/35 backdrop-blur-[2px]"
+            />
+
+            <motion.div
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: 0, scale: 0.98, y: 8 }
+              }
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, scale: 0.98, y: 8 }
+              }
+              transition={{ duration: 0.18 }}
+              className="relative z-10 flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] border border-[#E3EAF2] bg-[#FFFFFF] shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[#E3EAF2] bg-[#F4F8FF]/70 px-5 py-4">
+                <div>
+                  <h3
+                    id="admin-hall-modal-title"
+                    className="text-base font-bold text-[#29384C]"
+                  >
+                    {modalHall.code} — {modalHall.name}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    Click any allocated cabin to inspect the student&apos;s
+                    booking and membership details.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalHall(null)}
+                  aria-label="Close hall layout"
+                  className="cursor-pointer rounded-xl border border-[#E3EAF2] bg-white p-2 text-[#64748B] hover:bg-[#F4F8FF] hover:text-[#29384C]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 lg:grid-cols-12">
+                <div className="lg:col-span-8">
+                  {hallSeatsLoading ? (
+                    <div className="flex items-center justify-center py-16 text-xs text-[#64748B]">
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#477BC4]" />
+                      Loading hall floor plan...
+                    </div>
+                  ) : hallSeatsData ? (
+                    <HallFloorPlan
+                      hallCode={hallSeatsData.hall.code}
+                      seats={hallSeatsData.seats}
+                      selectedSeatId={selectedCabin?.id}
+                      allowSelectingUnavailable
+                      onSelectSeat={(seat) => {
+                        const full =
+                          hallSeatsData.seats.find((s) => s.id === seat.id) ??
+                          null;
+                        setSelectedCabin(full);
+                      }}
+                      aisleAfterCols={
+                        hallSeatsData.hall.seatLayout?.aisleAfterCols
+                      }
+                      entranceLabel={
+                        hallSeatsData.hall.seatLayout?.entranceLabel
+                      }
+                    />
+                  ) : null}
+                </div>
+
+                <div className="rounded-2xl border border-[#E3EAF2] bg-[#FAFBFD] p-4 lg:col-span-4">
+                  {!selectedCabin ? (
+                    <p className="py-8 text-center text-xs text-[#64748B]">
+                      Select any cabin on the floor plan to view its allocation
+                      status and student details.
+                    </p>
+                  ) : (
+                    <div className="space-y-3 text-xs">
+                      <div className="border-b border-[#E3EAF2] pb-2.5">
+                        <p className="text-[11px] font-semibold text-[#477BC4]">
+                          Cabin {selectedCabin.seatNumber} • Row{' '}
+                          {selectedCabin.rowIndex}
+                        </p>
+                        <p className="mt-0.5 text-sm font-bold text-[#29384C]">
+                          {selectedCabin.availabilityStatus.replace(/_/g, ' ')}
+                        </p>
+                      </div>
+
+                      {selectedCabin.occupant ? (
+                        <>
+                          <dl className="space-y-2">
+                            <div>
+                              <dt className="text-[#64748B]">Student Name</dt>
+                              <dd className="font-bold text-[#29384C]">
+                                {selectedCabin.occupant.studentName}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[#64748B]">Student ID</dt>
+                              <dd className="font-semibold text-[#477BC4]">
+                                {selectedCabin.occupant.studentRegId || '—'}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[#64748B]">Booking ID</dt>
+                              <dd className="font-semibold text-[#29384C]">
+                                {selectedCabin.occupant.bookingCode}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[#64748B]">Plan</dt>
+                              <dd className="font-semibold text-[#29384C]">
+                                {selectedCabin.occupant.planName}
+                              </dd>
+                            </div>
+                            <div>
+                              <dt className="text-[#64748B]">Period</dt>
+                              <dd className="font-semibold text-[#29384C]">
+                                {formatIstDate(selectedCabin.occupant.startDate)}{' '}
+                                – {formatIstDate(selectedCabin.occupant.endDate)}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <div className="flex flex-col gap-2 pt-2">
+                            <Link
+                              to={`/admin/students/${selectedCabin.occupant.studentUserId}`}
+                              className="inline-flex items-center justify-center rounded-xl bg-[#477BC4] px-3 py-2 font-semibold text-white hover:bg-[#3666AB]"
+                            >
+                              View Student Profile
+                            </Link>
+                            <Link
+                              to={`/admin/bookings/${selectedCabin.occupant.bookingId}`}
+                              className="inline-flex items-center justify-center rounded-xl border border-[#D4E2F4] bg-white px-3 py-2 font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+                            >
+                              View Booking Details
+                            </Link>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-[#64748B]">
+                          No active student allocation on this cabin.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        ) : null}
+      </AnimatePresence>
     </DashboardLayout>
   );
 }
