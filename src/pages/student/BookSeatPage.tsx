@@ -1,0 +1,949 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Armchair,
+  ArrowLeft,
+  ArrowRight,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Loader2,
+  Lock,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { CustomSelect } from '../../components/CustomSelect';
+import { HallFloorPlan } from '../../components/HallFloorPlan';
+import { PaymentSubmissionPanel } from '../../components/PaymentSubmissionPanel';
+import { DashboardLayout } from '../../layouts/DashboardLayout';
+import { apiFetch } from '../../services/apiClient';
+import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
+
+interface HallCard {
+  id: string;
+  code: string;
+  name: string;
+  description: string;
+  genderEligibility: 'BOYS_AND_GIRLS' | 'BOYS_ONLY' | 'GIRLS_ONLY';
+  totalCapacity: number;
+  openingHours: string;
+  photoUrl: string | null;
+  isUnderMaintenance: boolean;
+  maintenanceNote: string | null;
+  supportsTimeSlots: boolean;
+  allowSharedSlotBooking: boolean;
+  eligible: boolean;
+  eligibilityReason?: string;
+  availableSeats: number;
+  bookedSeats: number;
+  temporarilyReservedSeats: number;
+  maintenanceSeats: number;
+  startingPricePaise: number | null;
+  facilities: Array<{ id: string; name: string }>;
+  timeSlots: Array<{
+    id: string;
+    name: string;
+    startTime: string;
+    endTime: string;
+    isFullDay: boolean;
+  }>;
+}
+
+interface PlanOption {
+  id: string;
+  name: string;
+  description: string | null;
+  durationValue: number;
+  durationUnit: string;
+  baseFeePaise: number;
+  depositPaise: number;
+  discountPaise: number;
+}
+
+interface SeatNode {
+  id: string;
+  seatNumber: string;
+  rowIndex: number;
+  colIndex: number;
+  side?: string | null;
+  positionOrder?: number | null;
+  availabilityStatus: 'AVAILABLE' | 'CONFIRMED' | 'TEMP_RESERVED' | 'MAINTENANCE';
+}
+
+interface SeatMapResponse {
+  success: boolean;
+  hall: {
+    id: string;
+    code: string;
+    name: string;
+    seatLayout: {
+      rows: number;
+      columns: number;
+      aisleAfterCols: number[];
+      entranceLabel: string;
+    } | null;
+    timeSlots: Array<{
+      id: string;
+      name: string;
+      startTime: string;
+      endTime: string;
+      isFullDay: boolean;
+    }>;
+  };
+  seats: SeatNode[];
+}
+
+interface PreviewSummary {
+  startDate: string;
+  endDate: string;
+  durationValue: number;
+  durationUnit: string;
+  planName: string;
+  baseFeePaise: number;
+  depositPaise: number;
+  carryForwardAppliedPaise: number;
+  discountPaise: number;
+  totalPayablePaise: number;
+  paymentSettings: {
+    recipientName: string;
+    upiId: string;
+    instructions: string;
+    supportContact: string;
+    checkoutHoldMinutes: number;
+    cancellationPolicy: string;
+    depositPolicy: string;
+    qrUrl: string | null;
+  };
+}
+
+interface HoldBooking {
+  id: string;
+  bookingCode: string;
+  holdExpiresAt: string;
+  totalPayablePaise: number;
+  seat: { seatNumber: string };
+  hall: { name: string };
+  plan: { name: string };
+  timeSlot: { name: string };
+}
+
+function formatInr(paise: number): string {
+  return `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function getTodayIso(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export default function BookSeatPage() {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isRenewMode = searchParams.get('renew') === '1';
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [eligibility, setEligibility] = useState<{
+    profileComplete: boolean;
+    missingFields: string[];
+    gender: string | null;
+  }>({ profileComplete: false, missingFields: [], gender: null });
+
+  const [halls, setHalls] = useState<HallCard[]>([]);
+  const [plans, setPlans] = useState<PlanOption[]>([]);
+
+  const [selectedHall, setSelectedHall] = useState<HallCard | null>(null);
+  const [seatMap, setSeatMap] = useState<SeatMapResponse | null>(null);
+  const [loadingSeats, setLoadingSeats] = useState(false);
+
+  const [selectedSeatId, setSelectedSeatId] = useState<string>('');
+  const [selectedSlotId, setSelectedSlotId] = useState<string>('');
+  const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [startDate, setStartDate] = useState<string>(getTodayIso());
+  const [carryForwardDeposit, setCarryForwardDeposit] = useState<boolean>(isRenewMode);
+
+  const [preview, setPreview] = useState<PreviewSummary | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const [creatingHold, setCreatingHold] = useState(false);
+
+  // Checkout Step
+  const [activeHold, setActiveHold] = useState<HoldBooking | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number>(0);
+  const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
+
+  const loadHalls = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        success: boolean;
+        eligibility: {
+          profileComplete: boolean;
+          missingFields: string[];
+          gender: string | null;
+        };
+        halls: HallCard[];
+        plans: PlanOption[];
+      }>('/api/booking/halls');
+      setEligibility(res.eligibility);
+      setHalls(res.halls);
+      setPlans(res.plans);
+      if (res.plans.length > 0 && !selectedPlanId) {
+        setSelectedPlanId(res.plans[0].id);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to load study halls.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedPlanId]);
+
+  useEffect(() => {
+    void loadHalls();
+  }, [loadHalls]);
+
+  const loadSeatMap = useCallback(
+    async (hallId: string, slotId: string, planId: string, date: string) => {
+      setLoadingSeats(true);
+      try {
+        const qs = new URLSearchParams();
+        if (date) qs.set('startDate', date);
+        if (planId) qs.set('planId', planId);
+        if (slotId) qs.set('timeSlotId', slotId);
+        const res = await apiFetch<SeatMapResponse>(
+          `/api/booking/halls/${hallId}/seats?${qs.toString()}`,
+        );
+        setSeatMap(res);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : 'Failed to load seat map.',
+        );
+      } finally {
+        setLoadingSeats(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!selectedHall || activeHold) return;
+    void loadSeatMap(
+      selectedHall.id,
+      selectedSlotId,
+      selectedPlanId,
+      startDate,
+    );
+    const timer = window.setInterval(() => {
+      void loadSeatMap(
+        selectedHall.id,
+        selectedSlotId,
+        selectedPlanId,
+        startDate,
+      );
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [
+    selectedHall,
+    selectedSlotId,
+    selectedPlanId,
+    startDate,
+    activeHold,
+    loadSeatMap,
+  ]);
+
+  useEffect(() => {
+    if (
+      !selectedHall ||
+      !selectedSeatId ||
+      !selectedSlotId ||
+      !selectedPlanId ||
+      !startDate
+    ) {
+      setPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchPreview = async () => {
+      setLoadingPreview(true);
+      try {
+        const res = await apiFetch<{ success: boolean; summary: PreviewSummary }>(
+          '/api/booking/preview',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              hallId: selectedHall.id,
+              seatId: selectedSeatId,
+              timeSlotId: selectedSlotId,
+              planId: selectedPlanId,
+              startDate,
+              carryForwardDeposit,
+            }),
+          },
+        );
+        if (!cancelled) setPreview(res.summary);
+      } catch {
+        if (!cancelled) setPreview(null);
+      } finally {
+        if (!cancelled) setLoadingPreview(false);
+      }
+    };
+    void fetchPreview();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedHall,
+    selectedSeatId,
+    selectedSlotId,
+    selectedPlanId,
+    startDate,
+    carryForwardDeposit,
+  ]);
+
+  // Countdown timer for active hold
+  useEffect(() => {
+    if (!activeHold?.holdExpiresAt) return;
+    const tick = () => {
+      const diff = Math.max(
+        0,
+        Math.floor(
+          (new Date(activeHold.holdExpiresAt).getTime() - Date.now()) / 1000,
+        ),
+      );
+      setSecondsLeft(diff);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [activeHold]);
+
+  const selectedSeatObj = useMemo(
+    () => seatMap?.seats.find((s) => s.id === selectedSeatId) ?? null,
+    [seatMap, selectedSeatId],
+  );
+
+  const handleSelectHall = (hall: HallCard) => {
+    setSelectedHall(hall);
+    setSelectedSeatId('');
+    const defaultSlot = hall.timeSlots[0]?.id || '';
+    setSelectedSlotId(defaultSlot);
+    setError(null);
+  };
+
+  const handleCreateHold = async () => {
+    if (!selectedHall || !selectedSeatId || !selectedSlotId || !selectedPlanId) {
+      return;
+    }
+    setCreatingHold(true);
+    setError(null);
+    try {
+      const idempotencyKey =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const res = await apiFetch<{ success: boolean; booking: HoldBooking }>(
+        '/api/booking/hold',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            hallId: selectedHall.id,
+            seatId: selectedSeatId,
+            timeSlotId: selectedSlotId,
+            planId: selectedPlanId,
+            startDate,
+            carryForwardDeposit,
+            idempotencyKey,
+          }),
+        },
+      );
+      setActiveHold(res.booking);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not hold the selected seat. Please choose another seat.',
+      );
+      if (selectedHall) {
+        void loadSeatMap(
+          selectedHall.id,
+          selectedSlotId,
+          selectedPlanId,
+          startDate,
+        );
+      }
+    } finally {
+      setCreatingHold(false);
+    }
+  };
+
+  const formatTimer = (secs: number) => {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  return (
+    <DashboardLayout title="Book a Seat" navItems={STUDENT_NAV_ITEMS}>
+      <div className="space-y-6">
+        {/* Profile Eligibility Gate */}
+        {!loading && !eligibility.profileComplete ? (
+          <div className="rounded-[20px] border border-[#FDE68A] bg-[#FFFBEB] p-5">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
+                <div>
+                  <h2 className="text-sm font-semibold text-[#92400E]">
+                    Complete Your Profile Before Booking
+                  </h2>
+                  <p className="mt-1 text-xs text-[#B45309]">
+                    Please complete all required profile sections before reserving
+                    a study hall seat. Missing:{' '}
+                    <span className="font-semibold">
+                      {eligibility.missingFields.join(', ')}
+                    </span>
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/student/profile"
+                className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-[#D97706] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309]"
+              >
+                Complete Profile
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="flex items-center gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+
+        {submitSuccess ? (
+          <div className="rounded-[20px] border border-[#BBF7D0] bg-[#F0FDF4] p-6">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#15803D]" />
+              <div>
+                <h2 className="text-base font-bold text-[#166534]">
+                  Payment Proof Submitted for Verification
+                </h2>
+                <p className="mt-1 text-sm text-[#15803D]">{submitSuccess}</p>
+                <div className="mt-4 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/student/bookings')}
+                    className="cursor-pointer rounded-xl bg-[#15803D] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#166534]"
+                  >
+                    View My Bookings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveHold(null);
+                      setSelectedHall(null);
+                      setSubmitSuccess(null);
+                      void loadHalls();
+                    }}
+                    className="cursor-pointer rounded-xl border border-[#BBF7D0] bg-white px-4 py-2.5 text-xs font-semibold text-[#166534]"
+                  >
+                    Back to Halls
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : activeHold && preview ? (
+          /* Step 3: Checkout Hold & UPI Payment Proof Upload */
+          <div className="grid gap-6 lg:grid-cols-12">
+            <div className="space-y-5 lg:col-span-7">
+              <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3EAF2] pb-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#477BC4]">
+                      Booking Reference: {activeHold.bookingCode}
+                    </p>
+                    <h2 className="mt-0.5 text-lg font-bold text-[#29384C]">
+                      Complete UPI Payment & Upload Proof
+                    </h2>
+                  </div>
+                  <div
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+                      secondsLeft > 0
+                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                        : 'bg-[#FEE2E2] text-[#991B1B]'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    {secondsLeft > 0
+                      ? `Seat held for ${formatTimer(secondsLeft)}`
+                      : 'Hold expired (late upload allowed if seat still free)'}
+                  </div>
+                </div>
+
+                <div className="mt-5">
+                  <PaymentSubmissionPanel
+                    bookingId={activeHold.id}
+                    bookingCode={activeHold.bookingCode}
+                    totalPayablePaise={preview.totalPayablePaise}
+                    upiId={preview.paymentSettings.upiId}
+                    recipientName={preview.paymentSettings.recipientName}
+                    qrUrl={preview.paymentSettings.qrUrl}
+                    instructions={preview.paymentSettings.instructions}
+                    onSuccess={(msg) => setSubmitSuccess(msg)}
+                  />
+                </div>
+
+                <div className="mt-4 flex justify-start border-t border-[#E3EAF2] pt-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/student/bookings')}
+                    className="cursor-pointer rounded-xl border border-[#E3EAF2] bg-white px-4 py-2 text-xs font-semibold text-[#64748B] hover:bg-[#F4F8FF]"
+                  >
+                    Pay Later from My Bookings
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6 shadow-xs">
+                <h3 className="text-sm font-bold text-[#29384C]">
+                  Reservation Summary
+                </h3>
+                <dl className="mt-4 space-y-2.5 text-xs">
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Study Hall</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {activeHold.hall.name}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Seat Number</dt>
+                    <dd className="font-semibold text-[#477BC4]">
+                      {activeHold.seat.seatNumber}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Time Slot</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {activeHold.timeSlot.name}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Membership Plan</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {preview.planName}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Validity</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {preview.startDate} to {preview.endDate}
+                    </dd>
+                  </div>
+                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between">
+                    <dt className="text-[#64748B]">Membership Fee</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {formatInr(preview.baseFeePaise)}
+                    </dd>
+                  </div>
+                  {preview.depositPaise > 0 ? (
+                    <div className="flex justify-between">
+                      <dt className="text-[#64748B]">
+                        Refundable Security Deposit
+                      </dt>
+                      <dd className="font-semibold text-[#29384C]">
+                        {formatInr(preview.depositPaise)}
+                      </dd>
+                    </div>
+                  ) : null}
+                  {preview.discountPaise > 0 ? (
+                    <div className="flex justify-between text-[#15803D]">
+                      <dt>Discount</dt>
+                      <dd className="font-semibold">
+                        -{formatInr(preview.discountPaise)}
+                      </dd>
+                    </div>
+                  ) : null}
+                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between text-sm font-bold text-[#29384C]">
+                    <dt>Total Payable</dt>
+                    <dd>{formatInr(preview.totalPayablePaise)}</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </div>
+        ) : selectedHall ? (
+          /* Step 2: BookMyShow-style Interactive Seat Map + Plan Selection */
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedHall(null);
+                  setSelectedSeatId('');
+                  setPreview(null);
+                }}
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] px-3.5 py-2 text-xs font-semibold text-[#29384C] hover:bg-[#F4F8FF]"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                Back to Study Halls
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  void loadSeatMap(
+                    selectedHall.id,
+                    selectedSlotId,
+                    selectedPlanId,
+                    startDate,
+                  )
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] px-3.5 py-2 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loadingSeats ? 'animate-spin' : ''}`}
+                />
+                Refresh Availability
+              </button>
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-12">
+              {/* Seat Map Canvas */}
+              <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs lg:col-span-8">
+                <div className="mb-4 border-b border-[#E3EAF2] pb-3">
+                  <p className="text-xs font-semibold text-[#477BC4]">
+                    {selectedHall.code}
+                  </p>
+                  <h2 className="text-lg font-bold text-[#29384C]">
+                    {selectedHall.name} — Interactive Cabin Floor Plan
+                  </h2>
+                </div>
+
+                <HallFloorPlan
+                  hallCode={selectedHall.code}
+                  seats={seatMap?.seats ?? []}
+                  selectedSeatId={selectedSeatId}
+                  onSelectSeat={(seat) => setSelectedSeatId(seat.id)}
+                  aisleAfterCols={seatMap?.hall.seatLayout?.aisleAfterCols ?? []}
+                  entranceLabel={
+                    seatMap?.hall.seatLayout?.entranceLabel || 'Main Entrance'
+                  }
+                />
+              </div>
+
+              {/* Right Panel: Plan, Slot, Date & Pricing Summary */}
+              <div className="space-y-4 lg:col-span-4">
+                <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
+                  <h3 className="text-sm font-bold text-[#29384C]">
+                    Configure Your Booking
+                  </h3>
+
+                  <div className="mt-4 space-y-4">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Selected Cabin / Seat
+                      </label>
+                      <div className="rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/60 px-3.5 py-2.5 text-sm font-semibold text-[#29384C]">
+                        {selectedSeatObj
+                          ? `${selectedSeatObj.seatNumber} (${selectedHall.name})`
+                          : 'Click an available green seat on the map'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Study Time Slot
+                      </label>
+                      <CustomSelect
+                        value={selectedSlotId}
+                        onChange={setSelectedSlotId}
+                        options={selectedHall.timeSlots.map((t) => ({
+                          value: t.id,
+                          label: `${t.name} (${t.startTime}–${t.endTime})`,
+                          icon: Clock,
+                        }))}
+                        placeholder="Select time slot"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Membership Plan
+                      </label>
+                      {plans.length === 0 ? (
+                        <p className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+                          No active membership plans with configured fees are
+                          available yet. Please contact the administrator.
+                        </p>
+                      ) : (
+                        <CustomSelect
+                          value={selectedPlanId}
+                          onChange={setSelectedPlanId}
+                          options={plans.map((p) => ({
+                            value: p.id,
+                            label: `${p.name} (${formatInr(p.baseFeePaise)})`,
+                            icon: Sparkles,
+                          }))}
+                          placeholder="Select membership plan"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Membership Start Date
+                      </label>
+                      <div className="relative">
+                        <Calendar className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#477BC4]" />
+                        <input
+                          type="date"
+                          min={getTodayIso()}
+                          value={startDate}
+                          onChange={(e) => setStartDate(e.target.value)}
+                          className="w-full rounded-xl border border-[#E3EAF2] bg-white py-2.5 pr-3.5 pl-10 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+                        />
+                      </div>
+                    </div>
+
+                    {isRenewMode ? (
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#29384C]">
+                        <input
+                          type="checkbox"
+                          checked={carryForwardDeposit}
+                          onChange={(e) =>
+                            setCarryForwardDeposit(e.target.checked)
+                          }
+                          className="h-4 w-4 rounded border-[#CBD5E1] text-[#477BC4]"
+                        />
+                        Carry forward existing refundable security deposit
+                      </label>
+                    ) : null}
+                  </div>
+
+                  {/* Dynamic Backend Price Breakdown */}
+                  {loadingPreview ? (
+                    <div className="mt-5 flex items-center gap-2 text-xs text-[#64748B]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#477BC4]" />
+                      Calculating exact fee...
+                    </div>
+                  ) : preview ? (
+                    <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-[#64748B]">Valid Period</span>
+                        <span className="font-semibold text-[#29384C]">
+                          {preview.startDate} → {preview.endDate}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-[#64748B]">Membership Fee</span>
+                        <span className="font-semibold text-[#29384C]">
+                          {formatInr(preview.baseFeePaise)}
+                        </span>
+                      </div>
+                      {preview.depositPaise > 0 ? (
+                        <div className="flex justify-between">
+                          <span className="text-[#64748B]">
+                            Refundable Deposit
+                          </span>
+                          <span className="font-semibold text-[#29384C]">
+                            {formatInr(preview.depositPaise)}
+                          </span>
+                        </div>
+                      ) : null}
+                      {preview.carryForwardAppliedPaise > 0 ? (
+                        <div className="flex justify-between text-[#15803D]">
+                          <span>Deposit Carried Forward</span>
+                          <span>
+                            -{formatInr(preview.carryForwardAppliedPaise)}
+                          </span>
+                        </div>
+                      ) : null}
+                      {preview.discountPaise > 0 ? (
+                        <div className="flex justify-between text-[#15803D]">
+                          <span>Plan Discount</span>
+                          <span>-{formatInr(preview.discountPaise)}</span>
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between border-t border-[#E3EAF2] pt-2 text-sm font-bold text-[#29384C]">
+                        <span>Total Payable</span>
+                        <span className="text-[#477BC4]">
+                          {formatInr(preview.totalPayablePaise)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    disabled={
+                      !eligibility.profileComplete ||
+                      !selectedSeatId ||
+                      !preview ||
+                      creatingHold
+                    }
+                    onClick={handleCreateHold}
+                    className="mt-5 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#477BC4] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#3A68A9] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {creatingHold ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <CreditCard className="h-4 w-4" />
+                    )}
+                    Proceed to UPI Checkout
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Step 1: Study Hall Selection Cards */
+          <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
+            {loading ? (
+              <div className="col-span-full flex items-center justify-center py-16 text-sm text-[#64748B]">
+                <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#477BC4]" />
+                Loading study halls...
+              </div>
+            ) : (
+              halls.map((hall) => (
+                <div
+                  key={hall.id}
+                  className="flex flex-col overflow-hidden rounded-[22px] border border-[#E3EAF2] bg-[#FFFFFF] shadow-xs transition-all hover:shadow-md"
+                >
+                  <div className="relative h-44 bg-[#F4F8FF]">
+                    {hall.photoUrl ? (
+                      <img
+                        src={hall.photoUrl}
+                        alt={hall.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-[#94A3B8]">
+                        <Armchair className="h-10 w-10" />
+                      </div>
+                    )}
+                    <div className="absolute top-3 left-3 rounded-lg bg-[#FFFFFF]/95 px-2.5 py-1 text-[11px] font-bold text-[#29384C] shadow-xs">
+                      {hall.code}
+                    </div>
+                    <div className="absolute top-3 right-3 rounded-lg bg-[#FFFFFF]/95 px-2.5 py-1 text-[11px] font-semibold text-[#477BC4] shadow-xs">
+                      {hall.genderEligibility === 'BOYS_AND_GIRLS'
+                        ? 'Boys & Girls'
+                        : hall.genderEligibility === 'BOYS_ONLY'
+                          ? 'Boys Only'
+                          : 'Girls Only'}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-1 flex-col p-5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="text-base font-bold text-[#29384C]">
+                        {hall.name}
+                      </h2>
+                      {hall.startingPricePaise ? (
+                        <span className="shrink-0 text-xs font-bold text-[#477BC4]">
+                          From {formatInr(hall.startingPricePaise)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#64748B]">
+                      {hall.description}
+                    </p>
+
+                    <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/60 p-3 text-center">
+                      <div>
+                        <p className="text-[10px] font-medium text-[#64748B]">
+                          Available
+                        </p>
+                        <p className="text-sm font-bold text-[#15803D]">
+                          {hall.availableSeats}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium text-[#64748B]">
+                          Booked
+                        </p>
+                        <p className="text-sm font-bold text-[#991B1B]">
+                          {hall.bookedSeats}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[10px] font-medium text-[#64748B]">
+                          Total Seats
+                        </p>
+                        <p className="text-sm font-bold text-[#29384C]">
+                          {hall.totalCapacity}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-1.5 text-[11px] text-[#64748B]">
+                      <Clock className="h-3.5 w-3.5 text-[#477BC4]" />
+                      <span>{hall.openingHours}</span>
+                    </div>
+
+                    {hall.facilities.length > 0 ? (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {hall.facilities.slice(0, 6).map((f) => (
+                          <span
+                            key={f.id}
+                            className="rounded-md border border-[#E3EAF2] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-medium text-[#475569]"
+                          >
+                            {f.name}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="mt-auto pt-5">
+                      {!hall.eligible ? (
+                        <div className="flex items-start gap-2 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3 text-[11px] text-[#64748B]">
+                          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                          <span>
+                            {hall.eligibilityReason ||
+                              'Restricted based on gender eligibility.'}
+                          </span>
+                        </div>
+                      ) : hall.isUnderMaintenance ? (
+                        <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-center text-xs font-medium text-[#92400E]">
+                          Under Maintenance
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectHall(hall)}
+                          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#3A68A9]"
+                        >
+                          <Users className="h-4 w-4" />
+                          Select Hall & Choose Seat
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </DashboardLayout>
+  );
+}

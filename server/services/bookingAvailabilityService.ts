@@ -1,0 +1,174 @@
+import type { GenderEligibility, Prisma } from '@prisma/client';
+import { prisma } from '../db/prisma';
+import { doTimeSlotsOverlap } from '../utils/bookingDates';
+
+export function checkGenderEligibility(
+  studentGender: string | null | undefined,
+  hallEligibility: GenderEligibility,
+): { eligible: boolean; reason?: string } {
+  if (hallEligibility === 'BOYS_AND_GIRLS') {
+    return { eligible: true };
+  }
+
+  const normalized = (studentGender || '').trim();
+  if (hallEligibility === 'BOYS_ONLY') {
+    if (normalized === 'Male') return { eligible: true };
+    return {
+      eligible: false,
+      reason:
+        'Boys Study Hall is restricted to Male students. You may book the Combined Study Hall or contact library administration for assistance.',
+    };
+  }
+
+  if (hallEligibility === 'GIRLS_ONLY') {
+    if (normalized === 'Female') return { eligible: true };
+    return {
+      eligible: false,
+      reason:
+        'Girls Study Hall is restricted to Female students. You may book the Combined Study Hall or contact library administration for assistance.',
+    };
+  }
+
+  return { eligible: false, reason: 'Not eligible for this hall.' };
+}
+
+export async function resolvePlanPricing(params: {
+  planId: string;
+  hallId: string;
+  timeSlotId: string;
+  carryForwardDepositPaise?: number;
+}) {
+  const [plan, settings, pricings] = await Promise.all([
+    prisma.membershipPlan.findUnique({ where: { id: params.planId } }),
+    prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
+    prisma.planPricing.findMany({
+      where: {
+        planId: params.planId,
+        isActive: true,
+      },
+    }),
+  ]);
+
+  if (!plan || !plan.isActive) {
+    throw new Error('Selected membership plan is not active.');
+  }
+
+  // Precedence: (hall + timeSlot) -> (hall only) -> (timeSlot only) -> plan base
+  const exactMatch = pricings.find(
+    (p) => p.hallId === params.hallId && p.timeSlotId === params.timeSlotId,
+  );
+  const hallMatch = pricings.find(
+    (p) => p.hallId === params.hallId && !p.timeSlotId,
+  );
+  const slotMatch = pricings.find(
+    (p) => !p.hallId && p.timeSlotId === params.timeSlotId,
+  );
+  const matched = exactMatch ?? hallMatch ?? slotMatch ?? null;
+
+  const baseFeePaise = matched ? matched.feePaise : plan.baseFeePaise;
+  if (baseFeePaise <= 0) {
+    throw new Error(
+      'Membership fee has not been configured by the administrator for this plan yet.',
+    );
+  }
+
+  const rawDepositPaise =
+    matched?.depositPaise !== null && matched?.depositPaise !== undefined
+      ? matched.depositPaise
+      : plan.depositPaise > 0
+        ? plan.depositPaise
+        : (settings?.globalDepositPaise ?? 0);
+
+  const carryForward = Math.min(
+    rawDepositPaise,
+    Math.max(0, params.carryForwardDepositPaise ?? 0),
+  );
+  const depositPaise = Math.max(0, rawDepositPaise - carryForward);
+  const discountPaise = Math.min(baseFeePaise, Math.max(0, plan.discountPaise));
+  const totalPayablePaise = Math.max(
+    0,
+    baseFeePaise + depositPaise - discountPaise,
+  );
+
+  return {
+    plan,
+    baseFeePaise,
+    depositPaise,
+    carryForwardAppliedPaise: carryForward,
+    discountPaise,
+    totalPayablePaise,
+    settings,
+  };
+}
+
+/**
+ * Acquires a PostgreSQL advisory transaction lock on the seatId so simultaneous
+ * requests for the same seat serialize cleanly and never double-book.
+ */
+export async function lockAndVerifySeatAvailability(
+  tx: Prisma.TransactionClient,
+  params: {
+    seatId: string;
+    hallId: string;
+    timeSlotId: string;
+    startDate: Date;
+    endDate: Date;
+    excludeBookingId?: string;
+  },
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.seatId}))`;
+
+  const [seat, hall, requestedSlot] = await Promise.all([
+    tx.seat.findUnique({ where: { id: params.seatId } }),
+    tx.hall.findUnique({ where: { id: params.hallId } }),
+    tx.studyTimeSlot.findUnique({ where: { id: params.timeSlotId } }),
+  ]);
+
+  if (!hall || !hall.isActive || hall.isUnderMaintenance) {
+    throw new Error('This study hall is currently unavailable for booking.');
+  }
+
+  if (!seat || seat.hallId !== params.hallId || !seat.isActive) {
+    throw new Error('Selected seat does not belong to this study hall.');
+  }
+
+  if (seat.status === 'MAINTENANCE') {
+    throw new Error('Selected seat is currently under maintenance.');
+  }
+
+  if (!requestedSlot || !requestedSlot.isActive) {
+    throw new Error('Selected study time slot is not active.');
+  }
+
+  const now = new Date();
+  const overlappingReservations = await tx.seatReservation.findMany({
+    where: {
+      seatId: params.seatId,
+      status: 'ACTIVE',
+      ...(params.excludeBookingId
+        ? { bookingId: { not: params.excludeBookingId } }
+        : {}),
+      startDate: { lte: params.endDate },
+      endDate: { gte: params.startDate },
+      OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    },
+    include: {
+      timeSlot: {
+        select: { isFullDay: true, startTime: true, endTime: true },
+      },
+    },
+  });
+
+  for (const resv of overlappingReservations) {
+    if (!hall.allowSharedSlotBooking || requestedSlot.isFullDay) {
+      throw new Error(
+        'This seat is already reserved or booked for the selected dates.',
+      );
+    }
+    if (doTimeSlotsOverlap(requestedSlot, resv.timeSlot)) {
+      throw new Error(
+        'This seat is already reserved for an overlapping time slot on the selected dates.',
+      );
+    }
+  }
+}

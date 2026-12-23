@@ -1,0 +1,3266 @@
+import crypto from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+import multer from 'multer';
+import ExcelJS from 'exceljs';
+import PDFDocument from 'pdfkit';
+import { z } from 'zod';
+import { prisma } from '../db/prisma';
+import {
+  requireAuth,
+  requirePrimaryAdmin,
+  requireRole,
+  requireSameOrigin,
+} from '../middleware/auth';
+import {
+  lockAndVerifySeatAvailability,
+  resolvePlanPricing,
+} from '../services/bookingAvailabilityService';
+import {
+  generateBookingCode,
+  generateReceiptNumber,
+} from '../services/counterService';
+import { createNotification } from '../services/notificationService';
+import {
+  deletePrivateObject,
+  getSignedObjectUrl,
+  readPrivateObjectBuffer,
+  storePrivateObject,
+  validateMagicBytes,
+} from '../services/storageService';
+import {
+  calculateMembershipEndDate,
+  doTimeSlotsOverlap,
+  getKolkataTodayIso,
+  parseCalendarDate,
+} from '../utils/bookingDates';
+
+export const adminOpsRouter = Router();
+
+adminOpsRouter.use(requireAuth, requireRole('ADMIN'), requireSameOrigin);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+type PermissionKey =
+  | 'manageHalls'
+  | 'manageSeats'
+  | 'manageBookings'
+  | 'managePlans'
+  | 'verifyPayments'
+  | 'configureQr'
+  | 'applyDiscounts'
+  | 'processRefunds'
+  | 'viewReports'
+  | 'accessDocuments';
+
+async function hasAdminPermission(
+  req: Request,
+  key: PermissionKey,
+): Promise<boolean> {
+  if (!req.authUser) return false;
+  if (req.authUser.isPrimaryAdmin) return true;
+  const perm = await prisma.adminPermission.findUnique({
+    where: { userId: req.authUser.id },
+  });
+  return Boolean(perm?.[key]);
+}
+
+function getExtFromMime(mime: string): string {
+  if (mime === 'image/png') return 'png';
+  if (mime === 'image/webp') return 'webp';
+  return 'jpg';
+}
+
+function getKolkataDayBounds(isoDate: string): { dayDate: Date; weekAhead: Date } {
+  const dayDate = parseCalendarDate(isoDate);
+  const weekAhead = new Date(dayDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return { dayDate, weekAhead };
+}
+
+/**
+ * GET /api/admin/ops/stats
+ */
+adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
+  try {
+    const hallId = typeof req.query.hallId === 'string' ? req.query.hallId : '';
+    const timeSlotId =
+      typeof req.query.timeSlotId === 'string' ? req.query.timeSlotId : '';
+    const todayIso = getKolkataTodayIso();
+    const { dayDate, weekAhead } = getKolkataDayBounds(todayIso);
+    const monthStartIso = `${todayIso.slice(0, 7)}-01`;
+    const monthStartUtc = new Date(
+      `${monthStartIso}T00:00:00+05:30`,
+    );
+    const now = new Date();
+
+    const [
+      students,
+      halls,
+      activeReservationsToday,
+      activeMembershipsList,
+      upcomingMemberships,
+      expiringMemberships,
+      expiredMemberships,
+      pendingVerifications,
+      confirmedBookings,
+      cancelledBookings,
+    ] = await Promise.all([
+      prisma.user.findMany({
+        where: { role: 'STUDENT' },
+        select: {
+          id: true,
+          createdAt: true,
+          studentProfile: {
+            select: {
+              isComplete: true,
+              gender: true,
+            },
+          },
+        },
+      }),
+      prisma.hall.findMany({
+        where: hallId ? { id: hallId } : undefined,
+        orderBy: { displayOrder: 'asc' },
+        include: {
+          seats: {
+            where: { isActive: true },
+            select: { id: true, status: true },
+          },
+        },
+      }),
+      prisma.seatReservation.findMany({
+        where: {
+          status: 'ACTIVE',
+          startDate: { lte: dayDate },
+          endDate: { gte: dayDate },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: {
+          hallId: true,
+          seatId: true,
+          kind: true,
+          booking: {
+            select: {
+              studentId: true,
+              student: {
+                select: {
+                  studentProfile: { select: { gender: true } },
+                },
+              },
+            },
+          },
+        },
+      }),
+      prisma.membership.findMany({
+        where: {
+          status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+        select: {
+          userId: true,
+          user: {
+            select: {
+              studentProfile: { select: { gender: true } },
+            },
+          },
+        },
+      }),
+      prisma.membership.count({
+        where: {
+          status: 'UPCOMING',
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+      }),
+      prisma.membership.count({
+        where: {
+          status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+          endDate: { gte: dayDate, lte: weekAhead },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+      }),
+      prisma.membership.count({
+        where: {
+          status: 'EXPIRED',
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+      }),
+      prisma.payment.count({
+        where: { status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] } },
+      }),
+      prisma.booking.count({
+        where: {
+          bookingStatus: 'CONFIRMED',
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+      }),
+      prisma.booking.count({
+        where: {
+          bookingStatus: 'CANCELLED',
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+      }),
+    ]);
+
+    // Student & Gender Analytics (unique students)
+    let completedProfiles = 0;
+    let newRegistrationsThisMonth = 0;
+    let registeredBoys = 0;
+    let registeredGirls = 0;
+    let registeredOtherGender = 0;
+
+    for (const st of students) {
+      if (st.studentProfile?.isComplete) completedProfiles++;
+      if (st.createdAt >= monthStartUtc) newRegistrationsThisMonth++;
+      const g = st.studentProfile?.gender;
+      if (g === 'Male') registeredBoys++;
+      else if (g === 'Female') registeredGirls++;
+      else registeredOtherGender++;
+    }
+    const totalStudents = students.length;
+    const incompleteProfiles = Math.max(0, totalStudents - completedProfiles);
+
+    const activeMemberBoysIds = new Set<string>();
+    const activeMemberGirlsIds = new Set<string>();
+    for (const m of activeMembershipsList) {
+      const g = m.user.studentProfile?.gender;
+      if (g === 'Male') activeMemberBoysIds.add(m.userId);
+      else if (g === 'Female') activeMemberGirlsIds.add(m.userId);
+    }
+
+    const activeConfirmedBoysIds = new Set<string>();
+    const activeConfirmedGirlsIds = new Set<string>();
+
+    // Hall-wise occupancy & gender reconciliation
+    let totalSeats = 0;
+    let availableSeats = 0;
+    let confirmedOccupiedSeats = 0;
+    let tempReservedSeats = 0;
+    let maintenanceSeats = 0;
+
+    const hallBreakdown = halls.map((hall) => {
+      const hallResv = activeReservationsToday.filter(
+        (r) => r.hallId === hall.id,
+      );
+      const confirmedSeatIds = new Set<string>();
+      const tempSeatIds = new Set<string>();
+      const hallBoysIds = new Set<string>();
+      const hallGirlsIds = new Set<string>();
+      const hallOtherIds = new Set<string>();
+
+      for (const r of hallResv) {
+        if (r.kind === 'CONFIRMED') {
+          confirmedSeatIds.add(r.seatId);
+          const sid = r.booking?.studentId;
+          const g = r.booking?.student.studentProfile?.gender;
+          if (sid) {
+            if (g === 'Male') {
+              hallBoysIds.add(sid);
+              activeConfirmedBoysIds.add(sid);
+            } else if (g === 'Female') {
+              hallGirlsIds.add(sid);
+              activeConfirmedGirlsIds.add(sid);
+            } else {
+              hallOtherIds.add(sid);
+            }
+          }
+        } else {
+          tempSeatIds.add(r.seatId);
+        }
+      }
+
+      let hallAvail = 0;
+      let hallConf = 0;
+      let hallTemp = 0;
+      let hallBlocked = 0;
+
+      for (const s of hall.seats) {
+        if (s.status === 'MAINTENANCE' || hall.isUnderMaintenance) {
+          hallBlocked++;
+        } else if (confirmedSeatIds.has(s.id)) {
+          hallConf++;
+        } else if (tempSeatIds.has(s.id)) {
+          hallTemp++;
+        } else {
+          hallAvail++;
+        }
+      }
+
+      const hallTotal = hall.seats.length;
+      const occupancyPct =
+        hallTotal > 0 ? Math.round((hallConf / hallTotal) * 100) : 0;
+
+      totalSeats += hallTotal;
+      availableSeats += hallAvail;
+      confirmedOccupiedSeats += hallConf;
+      tempReservedSeats += hallTemp;
+      maintenanceSeats += hallBlocked;
+
+      return {
+        id: hall.id,
+        code: hall.code,
+        name: hall.name,
+        genderEligibility: hall.genderEligibility,
+        totalCabins: hallTotal,
+        availableCabins: hallAvail,
+        confirmedBookedCabins: hallConf,
+        tempReservedCabins: hallTemp,
+        blockedCabins: hallBlocked,
+        boysActiveBookings: hallBoysIds.size,
+        girlsActiveBookings: hallGirlsIds.size,
+        otherActiveBookings: hallOtherIds.size,
+        occupancyPct,
+        remainingCapacity: hallAvail,
+      };
+    });
+
+    const overallOccupancyPct =
+      totalSeats > 0
+        ? Math.round((confirmedOccupiedSeats / totalSeats) * 100)
+        : 0;
+
+    return res.json({
+      success: true,
+      stats: {
+        totalStudents,
+        completedProfiles,
+        incompleteProfiles,
+        newRegistrationsThisMonth,
+        registeredBoys,
+        registeredGirls,
+        registeredOtherGender,
+        boysWithActiveMemberships: activeMemberBoysIds.size,
+        girlsWithActiveMemberships: activeMemberGirlsIds.size,
+        boysWithoutActiveBookings: Math.max(
+          0,
+          registeredBoys - activeConfirmedBoysIds.size,
+        ),
+        girlsWithoutActiveBookings: Math.max(
+          0,
+          registeredGirls - activeConfirmedGirlsIds.size,
+        ),
+        totalHalls: halls.length,
+        totalSeats,
+        availableSeats,
+        confirmedOccupiedSeats,
+        tempReservedSeats,
+        maintenanceSeats,
+        overallOccupancyPct,
+        activeMemberships: activeMembershipsList.length,
+        upcomingMemberships,
+        expiringMemberships,
+        expiredMemberships,
+        pendingVerifications,
+        confirmedBookings,
+        cancelledBookings,
+      },
+      halls: hallBreakdown,
+    });
+  } catch (err) {
+    console.error('[AdminOps Stats] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load dashboard statistics.' });
+  }
+});
+
+/**
+ * GET /api/admin/ops/halls
+ */
+adminOpsRouter.get('/halls', async (_req: Request, res: Response) => {
+  try {
+    const halls = await prisma.hall.findMany({
+      orderBy: { displayOrder: 'asc' },
+      include: {
+        facilities: true,
+        seatLayout: true,
+        hallTimeSlots: {
+          include: { timeSlot: true },
+        },
+        _count: {
+          select: { seats: { where: { isActive: true } } },
+        },
+      },
+    });
+    return res.json({
+      success: true,
+      halls: halls.map((h) => ({
+        ...h,
+        photoUrl: h.photoStorageKey
+          ? `/api/admin/ops/halls/${h.id}/photo?v=${h.updatedAt.getTime()}`
+          : null,
+      })),
+    });
+  } catch (err) {
+    console.error('[AdminOps Halls] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load halls.' });
+  }
+});
+
+const createHallSchema = z.object({
+  code: z.string().trim().min(2).max(20),
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(1000).default(''),
+  genderEligibility: z.enum(['BOYS_AND_GIRLS', 'BOYS_ONLY', 'GIRLS_ONLY']),
+  seatPrefix: z.string().trim().min(1).max(6),
+  totalCapacity: z.number().int().min(1).max(500),
+  rows: z.number().int().min(1).max(50),
+  columns: z.number().int().min(1).max(30),
+  openingHours: z.string().trim().max(120).optional(),
+  supportsTimeSlots: z.boolean().optional(),
+  allowSharedSlotBooking: z.boolean().optional(),
+  facilities: z.array(z.string().trim().min(1).max(100)).optional(),
+  timeSlotIds: z.array(z.string()).optional(),
+});
+
+/**
+ * POST /api/admin/ops/halls
+ */
+adminOpsRouter.post('/halls', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'manageHalls'))) {
+      return res
+        .status(403)
+        .json({ success: false, message: 'Missing permission: manageHalls.' });
+    }
+    const parsed = createHallSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.error.issues[0]?.message || 'Invalid hall input.',
+      });
+    }
+
+    const d = parsed.data;
+    const existing = await prisma.hall.findUnique({ where: { code: d.code } });
+    if (existing) {
+      return res
+        .status(409)
+        .json({ success: false, message: 'A hall with this code already exists.' });
+    }
+
+    const maxOrder = await prisma.hall.aggregate({
+      _max: { displayOrder: true },
+    });
+
+    const hall = await prisma.$transaction(async (tx) => {
+      const created = await tx.hall.create({
+        data: {
+          code: d.code,
+          name: d.name,
+          description: d.description || `${d.name} dedicated study hall`,
+          genderEligibility: d.genderEligibility,
+          totalCapacity: d.totalCapacity,
+          openingHours: d.openingHours ?? '06:00 AM – 10:00 PM',
+          supportsTimeSlots: d.supportsTimeSlots ?? false,
+          allowSharedSlotBooking: d.allowSharedSlotBooking ?? false,
+          displayOrder: (maxOrder._max.displayOrder ?? 0) + 1,
+        },
+      });
+
+      await tx.seatLayout.create({
+        data: {
+          hallId: created.id,
+          rows: d.rows,
+          columns: d.columns,
+          aisleAfterCols:
+            d.columns >= 6 ? [Math.floor(d.columns / 2)] : [],
+          entranceLabel: 'Main Entrance',
+        },
+      });
+
+      if (d.facilities && d.facilities.length > 0) {
+        await tx.hallFacility.createMany({
+          data: d.facilities.map((name) => ({
+            hallId: created.id,
+            name,
+            isEnabled: true,
+          })),
+        });
+      }
+
+      if (d.timeSlotIds && d.timeSlotIds.length > 0) {
+        await tx.hallTimeSlot.createMany({
+          data: d.timeSlotIds.map((timeSlotId) => ({
+            hallId: created.id,
+            timeSlotId,
+          })),
+        });
+      }
+
+      const prefix = d.seatPrefix.toUpperCase();
+      const seatsData = [];
+      for (let i = 1; i <= d.totalCapacity; i++) {
+        const idx = i - 1;
+        const rowIndex = Math.floor(idx / d.columns) + 1;
+        const colIndex = (idx % d.columns) + 1;
+        const seatNumber = `${prefix}-${String(i).padStart(2, '0')}`;
+        seatsData.push({
+          hallId: created.id,
+          seatNumber,
+          rowIndex,
+          colIndex,
+        });
+      }
+      await tx.seat.createMany({ data: seatsData });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          action: 'HALL_CREATED',
+          resourceType: 'Hall',
+          resourceId: created.id,
+          metadata: {
+            code: created.code,
+            name: created.name,
+            totalCapacity: d.totalCapacity,
+          },
+        },
+      });
+
+      return created;
+    });
+
+    return res.status(201).json({ success: true, hall });
+  } catch (err) {
+    console.error('[AdminOps CreateHall] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to create study hall.' });
+  }
+});
+
+const updateHallSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  description: z.string().trim().max(1000).optional(),
+  genderEligibility: z
+    .enum(['BOYS_AND_GIRLS', 'BOYS_ONLY', 'GIRLS_ONLY'])
+    .optional(),
+  openingHours: z.string().trim().max(120).optional(),
+  isActive: z.boolean().optional(),
+  isUnderMaintenance: z.boolean().optional(),
+  maintenanceNote: z.string().trim().max(300).nullable().optional(),
+  supportsTimeSlots: z.boolean().optional(),
+  allowSharedSlotBooking: z.boolean().optional(),
+  rows: z.number().int().min(1).max(50).optional(),
+  columns: z.number().int().min(1).max(30).optional(),
+  aisleAfterCols: z.array(z.number().int().min(1).max(30)).optional(),
+  entranceLabel: z.string().trim().max(60).optional(),
+  totalCapacity: z.number().int().min(1).max(500).optional(),
+  facilities: z
+    .array(z.object({ name: z.string().trim().min(1), isEnabled: z.boolean() }))
+    .optional(),
+  timeSlotIds: z.array(z.string()).optional(),
+});
+
+/**
+ * PUT /api/admin/ops/halls/:id
+ */
+adminOpsRouter.put('/halls/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'manageHalls'))) {
+      return res
+        .status(403)
+        .json({ success: false, message: 'Missing permission: manageHalls.' });
+    }
+    const id = String(req.params.id);
+    const parsed = updateHallSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.error.issues[0]?.message || 'Invalid hall update.',
+      });
+    }
+
+    const hall = await prisma.hall.findUnique({
+      where: { id },
+      include: {
+        seats: { orderBy: { seatNumber: 'asc' } },
+        seatLayout: true,
+      },
+    });
+    if (!hall) {
+      return res.status(404).json({ success: false, message: 'Hall not found.' });
+    }
+
+    const d = parsed.data;
+    const now = new Date();
+
+    if (d.isActive === false) {
+      const activeCount = await prisma.seatReservation.count({
+        where: {
+          hallId: id,
+          status: 'ACTIVE',
+          kind: 'CONFIRMED',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+      });
+      if (activeCount > 0) {
+        return res.status(409).json({
+          success: false,
+          message: `Cannot deactivate hall while ${activeCount} confirmed seat reservation(s) are active. Transfer or cancel them first.`,
+        });
+      }
+    }
+
+    const seatPrefix =
+      hall.seats[0]?.seatNumber.split('-')[0] ||
+      hall.code.replace(/[^A-Z]/gi, '').slice(0, 1).toUpperCase() ||
+      'S';
+
+    await prisma.$transaction(async (tx) => {
+      const columns = d.columns ?? hall.seatLayout?.columns ?? 10;
+      const rows =
+        d.rows ??
+        hall.seatLayout?.rows ??
+        Math.ceil(hall.totalCapacity / columns);
+
+      if (d.totalCapacity !== undefined && d.totalCapacity !== hall.seats.length) {
+        if (d.totalCapacity < hall.seats.length) {
+          const toDeactivate = hall.seats.slice(d.totalCapacity);
+          const toDeactivateIds = toDeactivate.map((s) => s.id);
+          const activeInRemoved = await tx.seatReservation.count({
+            where: {
+              seatId: { in: toDeactivateIds },
+              status: 'ACTIVE',
+              OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+            },
+          });
+          if (activeInRemoved > 0) {
+            throw new Error(
+              'Cannot reduce capacity: one or more trailing seats have active reservations.',
+            );
+          }
+          await tx.seat.updateMany({
+            where: { id: { in: toDeactivateIds } },
+            data: { isActive: false },
+          });
+        } else {
+          await tx.seat.updateMany({
+            where: { hallId: id },
+            data: { isActive: true },
+          });
+          for (let i = hall.seats.length + 1; i <= d.totalCapacity; i++) {
+            const idx = i - 1;
+            const rowIndex = Math.floor(idx / columns) + 1;
+            const colIndex = (idx % columns) + 1;
+            const seatNumber = `${seatPrefix}-${String(i).padStart(2, '0')}`;
+            await tx.seat.upsert({
+              where: { hallId_seatNumber: { hallId: id, seatNumber } },
+              update: { isActive: true, rowIndex, colIndex },
+              create: {
+                hallId: id,
+                seatNumber,
+                rowIndex,
+                colIndex,
+              },
+            });
+          }
+        }
+      }
+
+      await tx.hall.update({
+        where: { id },
+        data: {
+          ...(d.name !== undefined ? { name: d.name } : {}),
+          ...(d.description !== undefined ? { description: d.description } : {}),
+          ...(d.genderEligibility !== undefined
+            ? { genderEligibility: d.genderEligibility }
+            : {}),
+          ...(d.openingHours !== undefined
+            ? { openingHours: d.openingHours }
+            : {}),
+          ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
+          ...(d.isUnderMaintenance !== undefined
+            ? { isUnderMaintenance: d.isUnderMaintenance }
+            : {}),
+          ...(d.maintenanceNote !== undefined
+            ? { maintenanceNote: d.maintenanceNote }
+            : {}),
+          ...(d.supportsTimeSlots !== undefined
+            ? { supportsTimeSlots: d.supportsTimeSlots }
+            : {}),
+          ...(d.allowSharedSlotBooking !== undefined
+            ? { allowSharedSlotBooking: d.allowSharedSlotBooking }
+            : {}),
+          ...(d.totalCapacity !== undefined
+            ? { totalCapacity: d.totalCapacity }
+            : {}),
+        },
+      });
+
+      if (hall.seatLayout) {
+        await tx.seatLayout.update({
+          where: { id: hall.seatLayout.id },
+          data: {
+            rows,
+            columns,
+            ...(d.aisleAfterCols ? { aisleAfterCols: d.aisleAfterCols } : {}),
+            ...(d.entranceLabel ? { entranceLabel: d.entranceLabel } : {}),
+          },
+        });
+      }
+
+      if (d.facilities) {
+        await tx.hallFacility.deleteMany({ where: { hallId: id } });
+        if (d.facilities.length > 0) {
+          await tx.hallFacility.createMany({
+            data: d.facilities.map((f) => ({
+              hallId: id,
+              name: f.name,
+              isEnabled: f.isEnabled,
+            })),
+          });
+        }
+      }
+
+      if (d.timeSlotIds) {
+        await tx.hallTimeSlot.deleteMany({ where: { hallId: id } });
+        if (d.timeSlotIds.length > 0) {
+          await tx.hallTimeSlot.createMany({
+            data: d.timeSlotIds.map((timeSlotId) => ({
+              hallId: id,
+              timeSlotId,
+            })),
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          action: 'HALL_UPDATED',
+          resourceType: 'Hall',
+          resourceId: id,
+        },
+      });
+    });
+
+    const updated = await prisma.hall.findUnique({
+      where: { id },
+      include: {
+        facilities: true,
+        seatLayout: true,
+        hallTimeSlots: { include: { timeSlot: true } },
+      },
+    });
+    return res.json({ success: true, hall: updated });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Failed to update study hall.';
+    return res.status(409).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * POST /api/admin/ops/halls/:id/photo & GET /api/admin/ops/halls/:id/photo
+ */
+adminOpsRouter.post(
+  '/halls/:id/photo',
+  upload.single('photo'),
+  async (req: Request, res: Response) => {
+    try {
+      if (!(await hasAdminPermission(req, 'manageHalls'))) {
+        return res
+          .status(403)
+          .json({ success: false, message: 'Missing permission: manageHalls.' });
+      }
+      const id = String(req.params.id);
+      const hall = await prisma.hall.findUnique({ where: { id } });
+      if (!hall) {
+        return res.status(404).json({ success: false, message: 'Hall not found.' });
+      }
+      if (!req.file) {
+        return res
+          .status(400)
+          .json({ success: false, message: 'Please select a photo file.' });
+      }
+      if (
+        !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
+          req.file.mimetype,
+        ) ||
+        !validateMagicBytes(req.file.buffer, req.file.mimetype)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid image file. Only JPG, PNG, and WebP are allowed.',
+        });
+      }
+
+      const ext = getExtFromMime(req.file.mimetype);
+      const storageKey = await storePrivateObject({
+        userId: id,
+        kind: 'HALL_PHOTO',
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        extension: ext,
+      });
+
+      if (hall.photoStorageKey) {
+        await deletePrivateObject(hall.photoStorageKey).catch(() => {});
+      }
+
+      await prisma.hall.update({
+        where: { id },
+        data: {
+          photoStorageKey: storageKey,
+          photoMimeType: req.file.mimetype,
+        },
+      });
+
+      return res.json({ success: true, photoStorageKey: storageKey });
+    } catch (err) {
+      console.error('[AdminOps HallPhoto] Error:', err);
+      return res
+        .status(500)
+        .json({ success: false, message: 'Failed to upload hall photograph.' });
+    }
+  },
+);
+
+adminOpsRouter.get('/halls/:id/photo', async (req: Request, res: Response) => {
+  const hall = await prisma.hall.findUnique({
+    where: { id: String(req.params.id) },
+    select: { photoStorageKey: true, photoMimeType: true },
+  });
+  if (!hall?.photoStorageKey) {
+    return res.status(404).json({ success: false, message: 'No hall photo.' });
+  }
+  const buffer = await readPrivateObjectBuffer(hall.photoStorageKey);
+  res.setHeader('Content-Type', hall.photoMimeType || 'image/jpeg');
+  return res.send(buffer);
+});
+
+/**
+ * GET /api/admin/ops/halls/:id/seats?date=&timeSlotId=
+ */
+adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
+  try {
+    const id = String(req.params.id);
+    const dateIso =
+      typeof req.query.date === 'string' && req.query.date
+        ? req.query.date
+        : getKolkataTodayIso();
+    const targetDate = parseCalendarDate(dateIso);
+    const timeSlotId =
+      typeof req.query.timeSlotId === 'string' ? req.query.timeSlotId : '';
+    const now = new Date();
+
+    const hall = await prisma.hall.findUnique({
+      where: { id },
+      include: {
+        seatLayout: true,
+        seats: {
+          where: { isActive: true },
+          orderBy: [{ rowIndex: 'asc' }, { colIndex: 'asc' }, { seatNumber: 'asc' }],
+        },
+        hallTimeSlots: { include: { timeSlot: true } },
+      },
+    });
+    if (!hall) {
+      return res.status(404).json({ success: false, message: 'Hall not found.' });
+    }
+
+    const selectedSlot = timeSlotId
+      ? await prisma.studyTimeSlot.findUnique({ where: { id: timeSlotId } })
+      : null;
+
+    const reservations = await prisma.seatReservation.findMany({
+      where: {
+        hallId: id,
+        status: 'ACTIVE',
+        startDate: { lte: targetDate },
+        endDate: { gte: targetDate },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      include: {
+        timeSlot: {
+          select: { name: true, isFullDay: true, startTime: true, endTime: true },
+        },
+        booking: {
+          select: {
+            id: true,
+            bookingCode: true,
+            bookingStatus: true,
+            paymentStatus: true,
+            startDate: true,
+            endDate: true,
+            baseFeePaise: true,
+            depositPaise: true,
+            totalPayablePaise: true,
+            paidPaise: true,
+            plan: { select: { name: true } },
+            payments: {
+              orderBy: { createdAt: 'desc' },
+              take: 1,
+              select: {
+                id: true,
+                _count: { select: { proofs: true } },
+              },
+            },
+            student: {
+              select: {
+                fullName: true,
+                studentRegId: true,
+                documents: {
+                  where: { kind: 'PHOTO' },
+                  select: { storageKey: true, mimeType: true },
+                  take: 1,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const seatMap = new Map<
+      string,
+      {
+        status: 'AVAILABLE' | 'CONFIRMED' | 'TEMP_RESERVED' | 'MAINTENANCE';
+        occupant?: {
+          bookingId: string;
+          bookingCode: string;
+          bookingStatus: string;
+          paymentStatus: string;
+          studentName: string;
+          studentRegId: string | null;
+          photoUrl: string | null;
+          slotName: string;
+          planName: string;
+          startDate: string;
+          endDate: string;
+          baseFeePaise: number;
+          depositPaise: number;
+          totalPayablePaise: number;
+          paidPaise: number;
+          latestPaymentId: string | null;
+          hasPaymentProof: boolean;
+        };
+      }
+    >();
+
+    for (const r of reservations) {
+      if (
+        selectedSlot &&
+        hall.allowSharedSlotBooking &&
+        !selectedSlot.isFullDay &&
+        !doTimeSlotsOverlap(selectedSlot, r.timeSlot)
+      ) {
+        continue;
+      }
+      const existing = seatMap.get(r.seatId);
+      const nextStatus =
+        r.kind === 'CONFIRMED' ? 'CONFIRMED' : 'TEMP_RESERVED';
+      if ((!existing || nextStatus === 'CONFIRMED') && r.booking) {
+        const photoDoc = r.booking.student.documents[0];
+        const photoUrl = photoDoc
+          ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+          : null;
+        seatMap.set(r.seatId, {
+          status: nextStatus,
+          occupant: {
+            bookingId: r.booking.id,
+            bookingCode: r.booking.bookingCode,
+            bookingStatus: r.booking.bookingStatus,
+            paymentStatus: r.booking.paymentStatus,
+            studentName: r.booking.student.fullName,
+            studentRegId: r.booking.student.studentRegId,
+            photoUrl,
+            slotName: r.timeSlot.name,
+            planName: r.booking.plan.name,
+            startDate: r.booking.startDate.toISOString().slice(0, 10),
+            endDate: r.booking.endDate.toISOString().slice(0, 10),
+            baseFeePaise: r.booking.baseFeePaise,
+            depositPaise: r.booking.depositPaise,
+            totalPayablePaise: r.booking.totalPayablePaise,
+            paidPaise: r.booking.paidPaise,
+            latestPaymentId: r.booking.payments[0]?.id ?? null,
+            hasPaymentProof:
+              (r.booking.payments[0]?._count.proofs ?? 0) > 0,
+          },
+        });
+      }
+    }
+
+    const seats = hall.seats.map((s) => {
+      if (s.status === 'MAINTENANCE') {
+        return { ...s, availabilityStatus: 'MAINTENANCE' as const, occupant: null };
+      }
+      const match = seatMap.get(s.id);
+      return {
+        ...s,
+        availabilityStatus: match ? match.status : ('AVAILABLE' as const),
+        occupant: match?.occupant ?? null,
+      };
+    });
+
+    return res.json({
+      success: true,
+      date: dateIso,
+      hall: {
+        id: hall.id,
+        code: hall.code,
+        name: hall.name,
+        totalCapacity: hall.totalCapacity,
+        layout: hall.seatLayout ?? null,
+        timeSlots: hall.hallTimeSlots.map((h) => h.timeSlot),
+      },
+      seats,
+    });
+  } catch (err) {
+    console.error('[AdminOps HallSeats] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load hall seats.' });
+  }
+});
+
+/**
+ * GET /api/admin/ops/seats/:seatId/details
+ */
+adminOpsRouter.get(
+  '/seats/:seatId/details',
+  async (req: Request, res: Response) => {
+    try {
+      const seatId = String(req.params.seatId);
+      const seat = await prisma.seat.findUnique({
+        where: { id: seatId },
+        include: {
+          hall: { select: { id: true, name: true, code: true } },
+          reservations: {
+            orderBy: { createdAt: 'desc' },
+            take: 15,
+            include: {
+              timeSlot: { select: { name: true, startTime: true, endTime: true } },
+              booking: {
+                select: {
+                  id: true,
+                  bookingCode: true,
+                  bookingStatus: true,
+                  startDate: true,
+                  endDate: true,
+                  student: {
+                    select: {
+                      id: true,
+                      fullName: true,
+                      studentRegId: true,
+                      email: true,
+                    },
+                  },
+                  membership: {
+                    select: { id: true, status: true, endDate: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!seat) {
+        return res.status(404).json({ success: false, message: 'Seat not found.' });
+      }
+      return res.json({ success: true, seat });
+    } catch (err) {
+      console.error('[AdminOps SeatDetails] Error:', err);
+      return res
+        .status(500)
+        .json({ success: false, message: 'Failed to load seat details.' });
+    }
+  },
+);
+
+const seatActionSchema = z.object({
+  action: z.enum([
+    'SET_MAINTENANCE',
+    'RESTORE_AVAILABLE',
+    'TRANSFER_SEAT',
+    'RELEASE_RESERVATION',
+    'EXTEND_MEMBERSHIP',
+  ]),
+  targetSeatId: z.string().optional(),
+  bookingId: z.string().optional(),
+  extraDays: z.number().int().min(1).max(365).optional(),
+  reason: z.string().trim().max(500).optional(),
+});
+
+/**
+ * POST /api/admin/ops/seats/:seatId/action
+ */
+adminOpsRouter.post(
+  '/seats/:seatId/action',
+  async (req: Request, res: Response) => {
+    try {
+      if (!(await hasAdminPermission(req, 'manageSeats'))) {
+        return res.status(403).json({
+          success: false,
+          message: 'Missing permission: manageSeats.',
+        });
+      }
+      const seatId = String(req.params.seatId);
+      const parsed = seatActionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res
+          .status(400)
+          .json({ success: false, message: 'Invalid seat action request.' });
+      }
+      const d = parsed.data;
+      const now = new Date();
+
+      if (d.action === 'SET_MAINTENANCE') {
+        const activeRes = await prisma.seatReservation.count({
+          where: {
+            seatId,
+            status: 'ACTIVE',
+            kind: 'CONFIRMED',
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+          },
+        });
+        if (activeRes > 0) {
+          return res.status(409).json({
+            success: false,
+            message:
+              'Cannot mark seat as maintenance while an active confirmed booking exists. Transfer the student first.',
+          });
+        }
+        await prisma.seat.update({
+          where: { id: seatId },
+          data: { status: 'MAINTENANCE', maintenanceNote: d.reason ?? null },
+        });
+      } else if (d.action === 'RESTORE_AVAILABLE') {
+        await prisma.seat.update({
+          where: { id: seatId },
+          data: { status: 'AVAILABLE', maintenanceNote: null },
+        });
+      } else if (d.action === 'RELEASE_RESERVATION' && d.bookingId) {
+        await prisma.$transaction(async (tx) => {
+          await tx.seatReservation.updateMany({
+            where: { bookingId: d.bookingId, seatId, status: 'ACTIVE' },
+            data: { status: 'RELEASED', releasedAt: now },
+          });
+          await tx.booking.update({
+            where: { id: d.bookingId },
+            data: {
+              bookingStatus: 'CANCELLED',
+              cancelledAt: now,
+              cancellationReason: d.reason ?? 'Released by Admin',
+            },
+          });
+          await tx.membership.updateMany({
+            where: { bookingId: d.bookingId },
+            data: { status: 'CANCELLED' },
+          });
+        });
+      } else if (
+        d.action === 'TRANSFER_SEAT' &&
+        d.bookingId &&
+        d.targetSeatId
+      ) {
+        const targetSeat = await prisma.seat.findUnique({
+          where: { id: d.targetSeatId },
+        });
+        if (!targetSeat) {
+          return res
+            .status(404)
+            .json({ success: false, message: 'Target seat not found.' });
+        }
+        const booking = await prisma.booking.findUnique({
+          where: { id: d.bookingId },
+          include: { hall: { select: { name: true } } },
+        });
+        if (!booking) {
+          return res
+            .status(404)
+            .json({ success: false, message: 'Booking not found.' });
+        }
+
+        await prisma.$transaction(async (tx) => {
+          await lockAndVerifySeatAvailability(tx, {
+            seatId: targetSeat.id,
+            hallId: targetSeat.hallId,
+            timeSlotId: booking.timeSlotId,
+            startDate: booking.startDate,
+            endDate: booking.endDate,
+            excludeBookingId: booking.id,
+          });
+          await tx.booking.update({
+            where: { id: booking.id },
+            data: {
+              seatId: targetSeat.id,
+              hallId: targetSeat.hallId,
+              adminRemarks: d.reason ?? `Transferred to ${targetSeat.seatNumber}`,
+            },
+          });
+          await tx.seatReservation.updateMany({
+            where: { bookingId: booking.id, status: 'ACTIVE' },
+            data: {
+              seatId: targetSeat.id,
+              hallId: targetSeat.hallId,
+            },
+          });
+          await tx.membership.updateMany({
+            where: { bookingId: booking.id },
+            data: {
+              seatId: targetSeat.id,
+              hallId: targetSeat.hallId,
+            },
+          });
+        });
+
+        const targetHall = await prisma.hall.findUnique({
+          where: { id: targetSeat.hallId },
+          select: { name: true },
+        });
+        await createNotification({
+          userId: booking.studentId,
+          title: 'Seat / Hall Updated by Admin',
+          message: `Your booking ${booking.bookingCode} has been moved to ${targetHall?.name || booking.hall.name}, Seat ${targetSeat.seatNumber}.`,
+          type: 'SEAT_TRANSFERRED',
+          linkUrl: '/student/bookings',
+          bookingId: booking.id,
+        });
+      } else if (
+        d.action === 'EXTEND_MEMBERSHIP' &&
+        d.bookingId &&
+        d.extraDays
+      ) {
+        const booking = await prisma.booking.findUnique({
+          where: { id: d.bookingId },
+          include: { hall: { select: { name: true } } },
+        });
+        if (!booking) {
+          return res
+            .status(404)
+            .json({ success: false, message: 'Booking not found.' });
+        }
+        const newEnd = new Date(
+          booking.endDate.getTime() + d.extraDays * 24 * 60 * 60 * 1000,
+        );
+        await prisma.$transaction(async (tx) => {
+          await lockAndVerifySeatAvailability(tx, {
+            seatId: booking.seatId,
+            hallId: booking.hallId,
+            timeSlotId: booking.timeSlotId,
+            startDate: booking.startDate,
+            endDate: newEnd,
+            excludeBookingId: booking.id,
+          });
+          await tx.booking.update({
+            where: { id: booking.id },
+            data: { endDate: newEnd },
+          });
+          await tx.seatReservation.updateMany({
+            where: { bookingId: booking.id, status: 'ACTIVE' },
+            data: { endDate: newEnd },
+          });
+          await tx.membership.updateMany({
+            where: { bookingId: booking.id },
+            data: { endDate: newEnd },
+          });
+        });
+      }
+
+      await prisma.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          action: `SEAT_${d.action}`,
+          resourceType: 'Seat',
+          resourceId: seatId,
+          metadata: d,
+        },
+      });
+
+      return res.json({ success: true, message: 'Seat action completed.' });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to execute seat action.';
+      return res.status(409).json({ success: false, message: msg });
+    }
+  },
+);
+
+/**
+ * GET /api/admin/ops/time-slots
+ */
+adminOpsRouter.get('/time-slots', async (_req: Request, res: Response) => {
+  const timeSlots = await prisma.studyTimeSlot.findMany({
+    orderBy: { displayOrder: 'asc' },
+  });
+  return res.json({ success: true, timeSlots });
+});
+
+const timeSlotSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  isFullDay: z.boolean().default(false),
+  isActive: z.boolean().default(true),
+});
+
+adminOpsRouter.post('/time-slots', async (req: Request, res: Response) => {
+  if (!(await hasAdminPermission(req, 'manageHalls'))) {
+    return res
+      .status(403)
+      .json({ success: false, message: 'Missing permission: manageHalls.' });
+  }
+  const parsed = timeSlotSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res
+      .status(400)
+      .json({ success: false, message: 'Invalid time slot data.' });
+  }
+  const slot = await prisma.studyTimeSlot.create({ data: parsed.data });
+  return res.status(201).json({ success: true, timeSlot: slot });
+});
+
+adminOpsRouter.put('/time-slots/:id', async (req: Request, res: Response) => {
+  if (!(await hasAdminPermission(req, 'manageHalls'))) {
+    return res
+      .status(403)
+      .json({ success: false, message: 'Missing permission: manageHalls.' });
+  }
+  const parsed = timeSlotSchema.partial().safeParse(req.body);
+  if (!parsed.success) {
+    return res
+      .status(400)
+      .json({ success: false, message: 'Invalid time slot data.' });
+  }
+  const slot = await prisma.studyTimeSlot.update({
+    where: { id: String(req.params.id) },
+    data: parsed.data,
+  });
+  return res.json({ success: true, timeSlot: slot });
+});
+
+/**
+ * GET /api/admin/ops/plans
+ */
+adminOpsRouter.get('/plans', async (_req: Request, res: Response) => {
+  const plans = await prisma.membershipPlan.findMany({
+    orderBy: { displayOrder: 'asc' },
+    include: {
+      pricings: {
+        include: {
+          hall: { select: { id: true, name: true, code: true } },
+          timeSlot: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
+  return res.json({ success: true, plans });
+});
+
+const planSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(500).nullable().optional(),
+  durationValue: z.number().int().min(1).max(365),
+  durationUnit: z.enum(['DAYS', 'WEEKS', 'MONTHS', 'YEARS']),
+  baseFeePaise: z.number().int().min(0).max(50_000_000),
+  depositPaise: z.number().int().min(0).max(10_000_000).default(0),
+  discountPaise: z.number().int().min(0).max(10_000_000).default(0),
+  isActive: z.boolean().default(false),
+  displayOrder: z.number().int().min(0).max(100).optional(),
+  pricings: z
+    .array(
+      z.object({
+        hallId: z.string().nullable().optional(),
+        timeSlotId: z.string().nullable().optional(),
+        feePaise: z.number().int().min(0),
+        depositPaise: z.number().int().min(0).nullable().optional(),
+      }),
+    )
+    .optional(),
+});
+
+adminOpsRouter.post('/plans', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'managePlans'))) {
+      return res
+        .status(403)
+        .json({ success: false, message: 'Missing permission: managePlans.' });
+    }
+    const parsed = planSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.error.issues[0]?.message || 'Invalid plan details.',
+      });
+    }
+    const d = parsed.data;
+    if (d.isActive && d.baseFeePaise <= 0 && (!d.pricings || d.pricings.length === 0)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Configure a membership fee above ₹0 before activating a plan.',
+      });
+    }
+
+    const plan = await prisma.$transaction(async (tx) => {
+      const created = await tx.membershipPlan.create({
+        data: {
+          name: d.name,
+          description: d.description ?? null,
+          durationValue: d.durationValue,
+          durationUnit: d.durationUnit,
+          baseFeePaise: d.baseFeePaise,
+          depositPaise: d.depositPaise,
+          discountPaise: d.discountPaise,
+          isActive: d.isActive,
+          displayOrder: d.displayOrder ?? 10,
+        },
+      });
+      if (d.pricings && d.pricings.length > 0) {
+        await tx.planPricing.createMany({
+          data: d.pricings.map((p) => ({
+            planId: created.id,
+            hallId: p.hallId || null,
+            timeSlotId: p.timeSlotId || null,
+            feePaise: p.feePaise,
+            depositPaise: p.depositPaise ?? null,
+          })),
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          action: 'PLAN_CREATED',
+          resourceType: 'MembershipPlan',
+          resourceId: created.id,
+          metadata: {
+            name: created.name,
+            fee: created.baseFeePaise,
+          },
+        },
+      });
+      return created;
+    });
+
+    return res.status(201).json({ success: true, plan });
+  } catch (err) {
+    console.error('[AdminOps CreatePlan] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to create membership plan.' });
+  }
+});
+
+adminOpsRouter.put('/plans/:id', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'managePlans'))) {
+      return res
+        .status(403)
+        .json({ success: false, message: 'Missing permission: managePlans.' });
+    }
+    const id = String(req.params.id);
+    const parsed = planSchema.partial().safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message: parsed.error.issues[0]?.message || 'Invalid plan update.',
+      });
+    }
+    const d = parsed.data;
+    const existing = await prisma.membershipPlan.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Plan not found.' });
+    }
+
+    const effectiveFee = d.baseFeePaise ?? existing.baseFeePaise;
+    const willActivate = d.isActive ?? existing.isActive;
+    if (
+      willActivate &&
+      effectiveFee <= 0 &&
+      (!d.pricings || d.pricings.length === 0)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Configure a membership fee above ₹0 before activating this plan.',
+      });
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const p = await tx.membershipPlan.update({
+        where: { id },
+        data: {
+          ...(d.name !== undefined ? { name: d.name } : {}),
+          ...(d.description !== undefined ? { description: d.description } : {}),
+          ...(d.durationValue !== undefined
+            ? { durationValue: d.durationValue }
+            : {}),
+          ...(d.durationUnit !== undefined
+            ? { durationUnit: d.durationUnit }
+            : {}),
+          ...(d.baseFeePaise !== undefined
+            ? { baseFeePaise: d.baseFeePaise }
+            : {}),
+          ...(d.depositPaise !== undefined
+            ? { depositPaise: d.depositPaise }
+            : {}),
+          ...(d.discountPaise !== undefined
+            ? { discountPaise: d.discountPaise }
+            : {}),
+          ...(d.isActive !== undefined ? { isActive: d.isActive } : {}),
+          ...(d.displayOrder !== undefined
+            ? { displayOrder: d.displayOrder }
+            : {}),
+        },
+      });
+
+      if (d.pricings) {
+        await tx.planPricing.deleteMany({ where: { planId: id } });
+        if (d.pricings.length > 0) {
+          await tx.planPricing.createMany({
+            data: d.pricings.map((pr) => ({
+              planId: id,
+              hallId: pr.hallId || null,
+              timeSlotId: pr.timeSlotId || null,
+              feePaise: pr.feePaise,
+              depositPaise: pr.depositPaise ?? null,
+            })),
+          });
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          action: 'PLAN_UPDATED',
+          resourceType: 'MembershipPlan',
+          resourceId: id,
+          metadata: {
+            baseFeePaise: p.baseFeePaise,
+            isActive: p.isActive,
+          },
+        },
+      });
+      return p;
+    });
+
+    return res.json({ success: true, plan: updated });
+  } catch (err) {
+    console.error('[AdminOps UpdatePlan] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to update membership plan.' });
+  }
+});
+
+/**
+ * Payment Settings
+ */
+adminOpsRouter.get('/payment-settings', async (_req: Request, res: Response) => {
+  const settings = await prisma.paymentSettings.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: { id: 'default' },
+  });
+  return res.json({
+    success: true,
+    settings: {
+      ...settings,
+      qrImageUrl: settings.qrStorageKey
+        ? `/api/admin/ops/payment-settings/qr?v=${settings.updatedAt.getTime()}`
+        : null,
+    },
+  });
+});
+
+const paymentSettingsSchema = z.object({
+  upiId: z.string().trim().max(120).optional(),
+  recipientName: z.string().trim().min(2).max(120).optional(),
+  instructions: z.string().trim().max(1000).optional(),
+  supportContact: z.string().trim().max(50).optional(),
+  checkoutHoldMinutes: z.number().int().min(5).max(60).optional(),
+  reviewExtensionHours: z.number().int().min(1).max(168).optional(),
+  maxAdvanceBookingDays: z.number().int().min(1).max(180).optional(),
+  globalDepositPaise: z.number().int().min(0).max(5_000_000).optional(),
+  depositRefundable: z.boolean().optional(),
+  cancellationPolicy: z.string().trim().max(1500).optional(),
+  depositPolicy: z.string().trim().max(1500).optional(),
+});
+
+adminOpsRouter.put('/payment-settings', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'configureQr'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: configureQr.',
+      });
+    }
+    const parsed = paymentSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message:
+          parsed.error.issues[0]?.message || 'Invalid payment settings input.',
+      });
+    }
+
+    const updated = await prisma.paymentSettings.upsert({
+      where: { id: 'default' },
+      update: {
+        ...parsed.data,
+        updatedById: req.authUser!.id,
+      },
+      create: {
+        id: 'default',
+        ...parsed.data,
+        updatedById: req.authUser!.id,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorUserId: req.authUser!.id,
+        action: 'PAYMENT_SETTINGS_UPDATED',
+        resourceType: 'PaymentSettings',
+        resourceId: 'default',
+        metadata: {
+          upiId: updated.upiId,
+          checkoutHoldMinutes: updated.checkoutHoldMinutes,
+          globalDepositPaise: updated.globalDepositPaise,
+        },
+      },
+    });
+
+    return res.json({ success: true, settings: updated });
+  } catch (err) {
+    console.error('[AdminOps PaymentSettings] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to update payment settings.',
+    });
+  }
+});
+
+adminOpsRouter.post(
+  '/payment-settings/qr',
+  upload.single('qr'),
+  async (req: Request, res: Response) => {
+    try {
+      if (!(await hasAdminPermission(req, 'configureQr'))) {
+        return res.status(403).json({
+          success: false,
+          message: 'Missing permission: configureQr.',
+        });
+      }
+      if (!req.file) {
+        return res
+          .status(400)
+          .json({ success: false, message: 'Please select a QR code image.' });
+      }
+      if (
+        !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
+          req.file.mimetype,
+        ) ||
+        !validateMagicBytes(req.file.buffer, req.file.mimetype)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid image file. Only JPG, PNG, and WebP are allowed.',
+        });
+      }
+
+      const current = await prisma.paymentSettings.findUnique({
+        where: { id: 'default' },
+      });
+      const ext = getExtFromMime(req.file.mimetype);
+      const storageKey = await storePrivateObject({
+        userId: 'default',
+        kind: 'QR_CODE',
+        buffer: req.file.buffer,
+        mimeType: req.file.mimetype,
+        extension: ext,
+      });
+
+      if (current?.qrStorageKey) {
+        await deletePrivateObject(current.qrStorageKey).catch(() => {});
+      }
+
+      await prisma.paymentSettings.upsert({
+        where: { id: 'default' },
+        update: {
+          qrStorageKey: storageKey,
+          qrMimeType: req.file.mimetype,
+          updatedById: req.authUser!.id,
+        },
+        create: {
+          id: 'default',
+          qrStorageKey: storageKey,
+          qrMimeType: req.file.mimetype,
+          updatedById: req.authUser!.id,
+        },
+      });
+
+      return res.json({ success: true, qrStorageKey: storageKey });
+    } catch (err) {
+      console.error('[AdminOps UploadQR] Error:', err);
+      return res
+        .status(500)
+        .json({ success: false, message: 'Failed to upload QR code.' });
+    }
+  },
+);
+
+adminOpsRouter.get('/payment-settings/qr', async (_req: Request, res: Response) => {
+  const settings = await prisma.paymentSettings.findUnique({
+    where: { id: 'default' },
+  });
+  if (!settings?.qrStorageKey) {
+    return res.status(404).json({ success: false, message: 'No QR uploaded.' });
+  }
+  const buffer = await readPrivateObjectBuffer(settings.qrStorageKey);
+  res.setHeader('Content-Type', settings.qrMimeType || 'image/png');
+  return res.send(buffer);
+});
+
+adminOpsRouter.delete(
+  '/payment-settings/qr',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'configureQr'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: configureQr.',
+      });
+    }
+    const current = await prisma.paymentSettings.findUnique({
+      where: { id: 'default' },
+    });
+    if (current?.qrStorageKey) {
+      await deletePrivateObject(current.qrStorageKey).catch(() => {});
+      await prisma.paymentSettings.update({
+        where: { id: 'default' },
+        data: {
+          qrStorageKey: null,
+          qrMimeType: null,
+          updatedById: req.authUser!.id,
+        },
+      });
+    }
+    return res.json({ success: true });
+  },
+);
+
+/**
+ * GET /api/admin/ops/bookings
+ */
+adminOpsRouter.get('/bookings', async (req: Request, res: Response) => {
+  try {
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const status = typeof req.query.status === 'string' ? req.query.status : '';
+    const hallId = typeof req.query.hallId === 'string' ? req.query.hallId : '';
+
+    const bookings = await prisma.booking.findMany({
+      where: {
+        ...(status ? { bookingStatus: status as never } : {}),
+        ...(hallId ? { hallId } : {}),
+        ...(search
+          ? {
+              OR: [
+                { bookingCode: { contains: search, mode: 'insensitive' } },
+                { student: { fullName: { contains: search, mode: 'insensitive' } } },
+                {
+                  student: {
+                    studentRegId: { contains: search, mode: 'insensitive' },
+                  },
+                },
+                { seat: { seatNumber: { contains: search, mode: 'insensitive' } } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+      include: {
+        student: {
+          select: { id: true, fullName: true, studentRegId: true, email: true },
+        },
+        hall: { select: { id: true, name: true, code: true } },
+        seat: { select: { id: true, seatNumber: true } },
+        timeSlot: { select: { id: true, name: true, startTime: true, endTime: true } },
+        plan: { select: { id: true, name: true } },
+        payments: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { id: true, status: true, method: true, amountPaise: true },
+        },
+        membership: { select: { id: true, status: true } },
+      },
+    });
+    return res.json({ success: true, bookings });
+  } catch (err) {
+    console.error('[AdminOps Bookings] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load bookings.' });
+  }
+});
+
+adminOpsRouter.get('/bookings/:id', async (req: Request, res: Response) => {
+  const booking = await prisma.booking.findUnique({
+    where: { id: String(req.params.id) },
+    include: {
+      student: {
+        select: {
+          id: true,
+          fullName: true,
+          studentRegId: true,
+          email: true,
+          studentProfile: {
+            select: { mobileNumber: true, whatsappNumber: true, gender: true },
+          },
+        },
+      },
+      hall: true,
+      seat: true,
+      timeSlot: true,
+      plan: true,
+      payments: { include: { proofs: true } },
+      membership: true,
+      ticket: true,
+      refunds: true,
+    },
+  });
+  if (!booking) {
+    return res.status(404).json({ success: false, message: 'Booking not found.' });
+  }
+  return res.json({ success: true, booking });
+});
+
+const offlineBookingSchema = z.object({
+  studentId: z.string().min(1),
+  hallId: z.string().min(1),
+  seatId: z.string().min(1),
+  timeSlotId: z.string().min(1),
+  planId: z.string().min(1),
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  paymentMethod: z.enum(['UPI_QR', 'CASH', 'BANK_TRANSFER', 'OTHER']),
+  transactionRef: z.string().trim().max(120).optional(),
+  paidAmountPaise: z.number().int().min(0).optional(),
+  customDepositPaise: z.number().int().min(0).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
+/**
+ * POST /api/admin/ops/bookings/offline
+ */
+adminOpsRouter.post('/bookings/offline', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'manageBookings'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: manageBookings.',
+      });
+    }
+    const parsed = offlineBookingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        message:
+          parsed.error.issues[0]?.message || 'Invalid offline booking input.',
+      });
+    }
+    const d = parsed.data;
+    const startDate = parseCalendarDate(d.startDate);
+
+    const pricing = await resolvePlanPricing({
+      planId: d.planId,
+      hallId: d.hallId,
+      timeSlotId: d.timeSlotId,
+    });
+    const depositPaise = d.customDepositPaise ?? pricing.depositPaise;
+    const totalPayablePaise = Math.max(
+      0,
+      pricing.baseFeePaise + depositPaise - pricing.discountPaise,
+    );
+    const paidAmount = d.paidAmountPaise ?? totalPayablePaise;
+    const endDate = calculateMembershipEndDate(
+      startDate,
+      pricing.plan.durationValue,
+      pricing.plan.durationUnit,
+    );
+
+    const todayIso = getKolkataTodayIso();
+    const todayDate = parseCalendarDate(todayIso);
+    const membershipStatus = startDate > todayDate ? 'UPCOMING' : 'ACTIVE';
+
+    const result = await prisma.$transaction(async (tx) => {
+      await lockAndVerifySeatAvailability(tx, {
+        seatId: d.seatId,
+        hallId: d.hallId,
+        timeSlotId: d.timeSlotId,
+        startDate,
+        endDate,
+      });
+
+      const bookingCode = await generateBookingCode(tx);
+      const receiptNumber = await generateReceiptNumber(tx);
+      const ticketNumber = `SLT-${bookingCode.replace('SLB-', '')}`;
+
+      const paymentStatusValue =
+        paidAmount >= totalPayablePaise ? 'VERIFIED' : 'PARTIALLY_PAID';
+
+      const booking = await tx.booking.create({
+        data: {
+          bookingCode,
+          studentId: d.studentId,
+          hallId: d.hallId,
+          seatId: d.seatId,
+          timeSlotId: d.timeSlotId,
+          planId: d.planId,
+          startDate,
+          endDate,
+          baseFeePaise: pricing.baseFeePaise,
+          depositPaise,
+          discountPaise: pricing.discountPaise,
+          totalPayablePaise,
+          paidPaise: paidAmount,
+          bookingStatus: 'CONFIRMED',
+          paymentStatus: paymentStatusValue,
+          isOfflineBooking: true,
+          createdByAdminId: req.authUser!.id,
+          confirmedAt: new Date(),
+          adminRemarks: d.notes ?? 'Offline desk booking',
+          pricingSnapshot: {
+            baseFeePaise: pricing.baseFeePaise,
+            depositPaise,
+            discountPaise: pricing.discountPaise,
+            totalPayablePaise,
+          },
+        },
+      });
+
+      await tx.seatReservation.create({
+        data: {
+          bookingId: booking.id,
+          seatId: d.seatId,
+          hallId: d.hallId,
+          timeSlotId: d.timeSlotId,
+          startDate,
+          endDate,
+          kind: 'CONFIRMED',
+          status: 'ACTIVE',
+        },
+      });
+
+      const payment = await tx.payment.create({
+        data: {
+          bookingId: booking.id,
+          userId: d.studentId,
+          amountPaise: paidAmount,
+          method: d.paymentMethod,
+          status: paymentStatusValue,
+          transactionRef: d.transactionRef || null,
+          receiptNumber,
+          verifiedById: req.authUser!.id,
+          verifiedAt: new Date(),
+          remarks: d.notes ?? 'Offline payment verified at desk',
+        },
+      });
+
+      const membership = await tx.membership.create({
+        data: {
+          userId: d.studentId,
+          bookingId: booking.id,
+          hallId: d.hallId,
+          seatId: d.seatId,
+          timeSlotId: d.timeSlotId,
+          planId: d.planId,
+          startDate,
+          endDate,
+          depositPaise,
+          status: membershipStatus,
+        },
+      });
+
+      if (depositPaise > 0) {
+        await tx.depositTransaction.create({
+          data: {
+            userId: d.studentId,
+            bookingId: booking.id,
+            amountPaise: depositPaise,
+            status: 'COLLECTED',
+            processedById: req.authUser!.id,
+          },
+        });
+      }
+
+      await tx.bookingTicket.create({
+        data: {
+          ticketNumber,
+          bookingId: booking.id,
+          qrPayload: crypto
+            .createHash('sha256')
+            .update(`${ticketNumber}:${bookingCode}:${d.studentId}`)
+            .digest('hex')
+            .slice(0, 24),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          targetUserId: d.studentId,
+          action: 'OFFLINE_BOOKING_CREATED',
+          resourceType: 'Booking',
+          resourceId: booking.id,
+          metadata: { bookingCode, receiptNumber },
+        },
+      });
+
+      return { booking, payment, membership };
+    });
+
+    await createNotification({
+      userId: d.studentId,
+      title: 'Seat Booking Confirmed',
+      message: `Your offline seat booking (${result.booking.bookingCode}) has been confirmed by library administration.`,
+      type: 'BOOKING_CONFIRMED',
+      linkUrl: '/student/bookings',
+    });
+
+    return res.status(201).json({ success: true, ...result });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Failed to create offline booking.';
+    return res.status(409).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * Dedicated Admin Payment Approvals Endpoints
+ */
+adminOpsRouter.get('/payment-approvals/count', async (_req: Request, res: Response) => {
+  const pendingCount = await prisma.payment.count({
+    where: {
+      status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'] },
+    },
+  });
+  return res.json({ success: true, pendingCount });
+});
+
+adminOpsRouter.get('/payment-approvals', async (req: Request, res: Response) => {
+  try {
+    const tab = typeof req.query.tab === 'string' ? req.query.tab : 'pending';
+    const search =
+      typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const hallId = typeof req.query.hallId === 'string' ? req.query.hallId : '';
+    const method = typeof req.query.method === 'string' ? req.query.method : '';
+    const from = typeof req.query.from === 'string' ? req.query.from : '';
+    const to = typeof req.query.to === 'string' ? req.query.to : '';
+
+    const [
+      totalRequests,
+      pendingApprovals,
+      approvedPayments,
+      rejectedPayments,
+      cashRequests,
+      upiRequests,
+    ] = await Promise.all([
+      prisma.payment.count(),
+      prisma.payment.count({
+        where: {
+          status: {
+            in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'],
+          },
+        },
+      }),
+      prisma.payment.count({ where: { status: 'VERIFIED' } }),
+      prisma.payment.count({ where: { status: 'REJECTED' } }),
+      prisma.payment.count({ where: { method: 'CASH' } }),
+      prisma.payment.count({ where: { method: 'UPI_QR' } }),
+    ]);
+
+    const statusFilter =
+      tab === 'pending'
+        ? { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'] as never[] }
+        : tab === 'approved'
+          ? 'VERIFIED'
+          : tab === 'rejected'
+            ? 'REJECTED'
+            : undefined;
+
+    const payments = await prisma.payment.findMany({
+      where: {
+        ...(statusFilter ? { status: statusFilter as never } : {}),
+        ...(method ? { method: method as never } : {}),
+        ...(hallId ? { booking: { hallId } } : {}),
+        ...(from || to
+          ? {
+              createdAt: {
+                ...(from ? { gte: new Date(`${from}T00:00:00+05:30`) } : {}),
+                ...(to ? { lte: new Date(`${to}T23:59:59+05:30`) } : {}),
+              },
+            }
+          : {}),
+        ...(search
+          ? {
+              OR: [
+                { transactionRef: { contains: search, mode: 'insensitive' } },
+                { cashReceiptNo: { contains: search, mode: 'insensitive' } },
+                { receiptNumber: { contains: search, mode: 'insensitive' } },
+                { booking: { bookingCode: { contains: search, mode: 'insensitive' } } },
+                { user: { fullName: { contains: search, mode: 'insensitive' } } },
+                { user: { studentRegId: { contains: search, mode: 'insensitive' } } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+      include: {
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            studentRegId: true,
+            email: true,
+            documents: {
+              where: { kind: 'PHOTO' },
+              select: { storageKey: true, mimeType: true },
+              take: 1,
+            },
+          },
+        },
+        booking: {
+          select: {
+            id: true,
+            bookingCode: true,
+            bookingStatus: true,
+            startDate: true,
+            endDate: true,
+            pricingSnapshot: true,
+            hall: { select: { id: true, name: true, code: true } },
+            seat: { select: { id: true, seatNumber: true } },
+            plan: { select: { name: true } },
+          },
+        },
+        proofs: { select: { id: true, originalName: true, mimeType: true } },
+      },
+    });
+
+    const enriched = await Promise.all(
+      payments.map(async (p) => {
+        const photoDoc = p.user.documents[0];
+        const photoUrl = photoDoc
+          ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+          : null;
+        return {
+          ...p,
+          user: {
+            id: p.user.id,
+            fullName: p.user.fullName,
+            studentRegId: p.user.studentRegId,
+            email: p.user.email,
+            photoUrl,
+          },
+        };
+      }),
+    );
+
+    return res.json({
+      success: true,
+      summary: {
+        totalRequests,
+        pendingApprovals,
+        approvedPayments,
+        rejectedPayments,
+        cashRequests,
+        upiRequests,
+      },
+      payments: enriched,
+    });
+  } catch (err) {
+    console.error('[AdminOps PaymentApprovals] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load payment approvals.',
+    });
+  }
+});
+
+adminOpsRouter.get(
+  '/payment-approvals/:paymentId',
+  async (req: Request, res: Response) => {
+    try {
+      const payment = await prisma.payment.findUnique({
+        where: { id: String(req.params.paymentId) },
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              studentRegId: true,
+              email: true,
+              studentProfile: {
+                select: { mobileNumber: true, whatsappNumber: true, gender: true },
+              },
+              documents: {
+                where: { kind: 'PHOTO' },
+                select: { storageKey: true, mimeType: true },
+                take: 1,
+              },
+            },
+          },
+          verifiedBy: { select: { fullName: true, email: true } },
+          booking: {
+            include: {
+              hall: true,
+              seat: true,
+              timeSlot: true,
+              plan: true,
+            },
+          },
+          proofs: true,
+        },
+      });
+      if (!payment) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Payment request not found.' });
+      }
+      const photoDoc = payment.user.documents[0];
+      const photoUrl = photoDoc
+        ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+        : null;
+
+      return res.json({
+        success: true,
+        payment: {
+          ...payment,
+          user: {
+            id: payment.user.id,
+            fullName: payment.user.fullName,
+            studentRegId: payment.user.studentRegId,
+            email: payment.user.email,
+            studentProfile: payment.user.studentProfile,
+            photoUrl,
+          },
+        },
+      });
+    } catch (err) {
+      console.error('[AdminOps PaymentApprovalDetail] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load payment request details.',
+      });
+    }
+  },
+);
+
+/**
+ * Admin Renewal Requests Queue
+ */
+adminOpsRouter.get('/renewals', async (_req: Request, res: Response) => {
+  const bookings = await prisma.booking.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: 150,
+    include: {
+      student: {
+        select: { id: true, fullName: true, studentRegId: true, email: true },
+      },
+      hall: { select: { id: true, name: true, code: true } },
+      seat: { select: { id: true, seatNumber: true } },
+      plan: { select: { id: true, name: true, durationValue: true, durationUnit: true } },
+      payments: {
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        include: { proofs: true },
+      },
+    },
+  });
+
+  const renewals = bookings.filter((b) => {
+    const snap = b.pricingSnapshot as Record<string, unknown> | null;
+    return Boolean(snap?.isRenewal);
+  });
+
+  return res.json({ success: true, renewals });
+});
+
+/**
+ * Payment Management & Verification
+ */
+adminOpsRouter.get('/payments', async (req: Request, res: Response) => {
+  const status = typeof req.query.status === 'string' ? req.query.status : '';
+  const payments = await prisma.payment.findMany({
+    where: status ? { status: status as never } : undefined,
+    orderBy: { createdAt: 'desc' },
+    take: 150,
+    include: {
+      user: {
+        select: { id: true, fullName: true, studentRegId: true, email: true },
+      },
+      booking: {
+        include: {
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          timeSlot: { select: { name: true } },
+          plan: { select: { name: true } },
+        },
+      },
+      proofs: true,
+    },
+  });
+  return res.json({ success: true, payments });
+});
+
+adminOpsRouter.get('/payments/pending', async (_req: Request, res: Response) => {
+  const payments = await prisma.payment.findMany({
+    where: {
+      status: {
+        in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'],
+      },
+    },
+    orderBy: { createdAt: 'asc' },
+    include: {
+      user: {
+        select: { id: true, fullName: true, studentRegId: true, email: true },
+      },
+      booking: {
+        include: {
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          timeSlot: { select: { name: true } },
+          plan: { select: { name: true } },
+        },
+      },
+      proofs: true,
+    },
+  });
+  return res.json({ success: true, payments });
+});
+
+adminOpsRouter.get(
+  '/payments/:paymentId/proof',
+  async (req: Request, res: Response) => {
+    const paymentId = String(req.params.paymentId);
+    const proof = await prisma.paymentProof.findFirst({
+      where: { paymentId },
+      orderBy: { submittedAt: 'desc' },
+    });
+    if (!proof) {
+      return res
+        .status(404)
+        .json({ success: false, message: 'No payment proof uploaded.' });
+    }
+    const buf = await readPrivateObjectBuffer(proof.storageKey);
+    res.setHeader('Content-Type', proof.mimeType);
+    if (req.query.download === '1') {
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${proof.originalName}"`,
+      );
+    }
+    return res.send(buf);
+  },
+);
+
+adminOpsRouter.post(
+  '/payments/:paymentId/verify',
+  async (req: Request, res: Response) => {
+    try {
+      if (!(await hasAdminPermission(req, 'verifyPayments'))) {
+        return res.status(403).json({
+          success: false,
+          message: 'Missing permission: verifyPayments.',
+        });
+      }
+      const paymentId = String(req.params.paymentId);
+      const remarks =
+        typeof req.body?.remarks === 'string' ? req.body.remarks.trim() : null;
+
+      const payment = await prisma.payment.findUnique({
+        where: { id: paymentId },
+        include: {
+          booking: {
+            include: {
+              hall: { select: { name: true } },
+              seat: { select: { seatNumber: true } },
+            },
+          },
+        },
+      });
+      if (!payment) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Payment record not found.' });
+      }
+      if (payment.status === 'VERIFIED') {
+        return res
+          .status(409)
+          .json({ success: false, message: 'Payment is already verified.' });
+      }
+
+      if (payment.transactionRef) {
+        const duplicate = await prisma.payment.findFirst({
+          where: {
+            id: { not: payment.id },
+            transactionRef: payment.transactionRef,
+            status: 'VERIFIED',
+          },
+        });
+        if (duplicate) {
+          return res.status(409).json({
+            success: false,
+            message: `Duplicate UTR / Transaction reference (${payment.transactionRef}) already used on another verified payment.`,
+          });
+        }
+      }
+
+      const todayIso = getKolkataTodayIso();
+      const todayDate = parseCalendarDate(todayIso);
+      const membershipStatus =
+        payment.booking.startDate > todayDate ? 'UPCOMING' : 'ACTIVE';
+
+      const receiptNumber = await prisma.$transaction(async (tx) => {
+        await lockAndVerifySeatAvailability(tx, {
+          seatId: payment.booking.seatId,
+          hallId: payment.booking.hallId,
+          timeSlotId: payment.booking.timeSlotId,
+          startDate: payment.booking.startDate,
+          endDate: payment.booking.endDate,
+          excludeBookingId: payment.bookingId,
+        });
+
+        const recNo = payment.receiptNumber || (await generateReceiptNumber(tx));
+        await tx.payment.update({
+          where: { id: paymentId },
+          data: {
+            status: 'VERIFIED',
+            receiptNumber: recNo,
+            verifiedById: req.authUser!.id,
+            verifiedAt: new Date(),
+            remarks,
+          },
+        });
+
+        await tx.booking.update({
+          where: { id: payment.bookingId },
+          data: {
+            bookingStatus: 'CONFIRMED',
+            paymentStatus: 'VERIFIED',
+            paidPaise: payment.booking.totalPayablePaise,
+            confirmedAt: new Date(),
+            adminRemarks: remarks,
+          },
+        });
+
+        await tx.seatReservation.updateMany({
+          where: { bookingId: payment.bookingId, status: 'ACTIVE' },
+          data: { kind: 'CONFIRMED', expiresAt: null },
+        });
+
+        const snap = payment.booking.pricingSnapshot as Record<
+          string,
+          unknown
+        > | null;
+        const isRenewal = Boolean(snap?.isRenewal);
+        const renewedFromId =
+          typeof snap?.renewedFromMembershipId === 'string'
+            ? snap.renewedFromMembershipId
+            : null;
+        const carryForwardApplied =
+          Number(snap?.carryForwardAppliedPaise ?? 0) > 0;
+
+        const existingMembership = await tx.membership.findUnique({
+          where: { bookingId: payment.bookingId },
+        });
+        if (!existingMembership) {
+          await tx.membership.create({
+            data: {
+              userId: payment.userId,
+              bookingId: payment.bookingId,
+              hallId: payment.booking.hallId,
+              seatId: payment.booking.seatId,
+              timeSlotId: payment.booking.timeSlotId,
+              planId: payment.booking.planId,
+              startDate: payment.booking.startDate,
+              endDate: payment.booking.endDate,
+              depositPaise: payment.booking.depositPaise,
+              depositCarriedForward: carryForwardApplied,
+              renewedFromId: isRenewal ? renewedFromId : null,
+              status: membershipStatus,
+            },
+          });
+        }
+
+        if (payment.booking.depositPaise > 0) {
+          const existingDep = await tx.depositTransaction.findFirst({
+            where: { bookingId: payment.bookingId },
+          });
+          if (!existingDep) {
+            await tx.depositTransaction.create({
+              data: {
+                userId: payment.userId,
+                bookingId: payment.bookingId,
+                amountPaise: payment.booking.depositPaise,
+                status: 'COLLECTED',
+                processedById: req.authUser!.id,
+              },
+            });
+          }
+        }
+
+        const existingTicket = await tx.bookingTicket.findUnique({
+          where: { bookingId: payment.bookingId },
+        });
+        if (!existingTicket) {
+          const ticketNumber = `SLT-${payment.booking.bookingCode.replace('SLB-', '')}`;
+          await tx.bookingTicket.create({
+            data: {
+              ticketNumber,
+              bookingId: payment.bookingId,
+              qrPayload: crypto
+                .createHash('sha256')
+                .update(
+                  `${ticketNumber}:${payment.booking.bookingCode}:${payment.userId}`,
+                )
+                .digest('hex')
+                .slice(0, 24),
+            },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: payment.userId,
+            action: 'PAYMENT_VERIFIED_BOOKING_CONFIRMED',
+            resourceType: 'Payment',
+            resourceId: paymentId,
+            metadata: {
+              bookingCode: payment.booking.bookingCode,
+              receiptNumber: recNo,
+            },
+          },
+        });
+
+        return recNo;
+      });
+
+      const snap = payment.booking.pricingSnapshot as Record<
+        string,
+        unknown
+      > | null;
+      const isRenewal = Boolean(snap?.isRenewal);
+      const amountDisplay = `₹${(payment.amountPaise / 100).toLocaleString('en-IN')}`;
+      await createNotification({
+        userId: payment.userId,
+        title: isRenewal
+          ? 'Renewal Payment Approved & Membership Renewed'
+          : 'Payment Approved & Seat Confirmed',
+        message: isRenewal
+          ? `Your renewal payment of ${amountDisplay} (Receipt: ${receiptNumber}) is verified. Your membership for ${payment.booking.hall.name}, Seat ${payment.booking.seat.seatNumber} (${payment.booking.bookingCode}) is renewed for ${payment.booking.startDate.toISOString().slice(0, 10)} to ${payment.booking.endDate.toISOString().slice(0, 10)}.`
+          : `Payment of ${amountDisplay} (Receipt: ${receiptNumber}) is verified. Your seat ${payment.booking.seat.seatNumber} in ${payment.booking.hall.name} (${payment.booking.bookingCode}) is confirmed for ${payment.booking.startDate.toISOString().slice(0, 10)} to ${payment.booking.endDate.toISOString().slice(0, 10)}.`,
+        type: isRenewal ? 'MEMBERSHIP_ACTIVE' : 'PAYMENT_VERIFIED',
+        linkUrl: isRenewal ? '/student/membership' : '/student/bookings',
+        bookingId: payment.bookingId,
+        paymentId: payment.id,
+        eventKey: `payment-verified:${payment.id}`,
+      });
+
+      return res.json({
+        success: true,
+        receiptNumber,
+        message: 'Payment verified and seat booking confirmed.',
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to verify payment.';
+      return res.status(409).json({ success: false, message: msg });
+    }
+  },
+);
+
+adminOpsRouter.post(
+  '/payments/:paymentId/reject',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'verifyPayments'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: verifyPayments.',
+      });
+    }
+    const paymentId = String(req.params.paymentId);
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim()
+        : 'Payment proof could not be verified.';
+
+    const payment = await prisma.payment.findUnique({
+      where: { id: paymentId },
+      include: {
+        booking: {
+          include: {
+            hall: { select: { name: true } },
+            seat: { select: { seatNumber: true } },
+          },
+        },
+      },
+    });
+    if (!payment) {
+      return res
+        .status(404)
+        .json({ success: false, message: 'Payment not found.' });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'REJECTED',
+          remarks: reason,
+          verifiedById: req.authUser!.id,
+          verifiedAt: new Date(),
+        },
+      });
+      await tx.booking.update({
+        where: { id: payment.bookingId },
+        data: {
+          bookingStatus: 'CANCELLED',
+          paymentStatus: 'REJECTED',
+          cancelledAt: new Date(),
+          cancellationReason: reason,
+        },
+      });
+      await tx.seatReservation.updateMany({
+        where: { bookingId: payment.bookingId, status: 'ACTIVE' },
+        data: { status: 'RELEASED', releasedAt: new Date() },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          targetUserId: payment.userId,
+          action: 'PAYMENT_REJECTED',
+          resourceType: 'Payment',
+          resourceId: paymentId,
+          metadata: { reason },
+        },
+      });
+    });
+
+    const snap = payment.booking.pricingSnapshot as Record<
+      string,
+      unknown
+    > | null;
+    const isRenewal = Boolean(snap?.isRenewal);
+    await createNotification({
+      userId: payment.userId,
+      title: isRenewal
+        ? 'Renewal Payment Rejected'
+        : 'Payment Proof Rejected',
+      message: `Your ${isRenewal ? 'renewal ' : ''}payment for ${payment.booking.hall.name}, Seat ${payment.booking.seat.seatNumber} (${payment.booking.bookingCode}) was rejected: ${reason}`,
+      type: 'PAYMENT_REJECTED',
+      linkUrl: isRenewal ? '/student/membership' : '/student/bookings',
+      bookingId: payment.bookingId,
+      paymentId: payment.id,
+      eventKey: `payment-rejected:${payment.id}`,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Payment rejected and seat hold released.',
+    });
+  },
+);
+
+adminOpsRouter.post(
+  '/payments/:paymentId/request-info',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'verifyPayments'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: verifyPayments.',
+      });
+    }
+    const paymentId = String(req.params.paymentId);
+    const remarks =
+      typeof req.body?.remarks === 'string' && req.body.remarks.trim()
+        ? req.body.remarks.trim()
+        : 'Please upload a clearer payment screenshot and transaction reference.';
+
+    const payment = await prisma.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: 'UNDER_VERIFICATION',
+        remarks,
+      },
+      include: { booking: true },
+    });
+
+    await prisma.booking.update({
+      where: { id: payment.bookingId },
+      data: { bookingStatus: 'ADDITIONAL_INFO_REQUIRED', adminRemarks: remarks },
+    });
+
+    await createNotification({
+      userId: payment.userId,
+      title: 'Additional Payment Proof Requested',
+      message: `Booking ${payment.booking.bookingCode}: ${remarks}`,
+      type: 'PAYMENT_INFO_REQUESTED',
+      linkUrl: '/student/bookings',
+    });
+
+    return res.json({ success: true, message: 'Student notified.' });
+  },
+);
+
+adminOpsRouter.post(
+  '/payments/:paymentId/partial',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'verifyPayments'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: verifyPayments.',
+      });
+    }
+    const paymentId = String(req.params.paymentId);
+    const receivedPaise = Number(req.body?.receivedPaise ?? 0);
+    const remarks =
+      typeof req.body?.remarks === 'string'
+        ? req.body.remarks.trim()
+        : 'Partial payment recorded';
+
+    const payment = await prisma.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: 'PARTIALLY_PAID',
+        amountPaise: Math.max(0, receivedPaise),
+        remarks,
+      },
+    });
+    await prisma.booking.update({
+      where: { id: payment.bookingId },
+      data: {
+        paymentStatus: 'PARTIALLY_PAID',
+        paidPaise: Math.max(0, receivedPaise),
+      },
+    });
+    return res.json({ success: true, payment });
+  },
+);
+
+/**
+ * Refunds & Deposits
+ */
+adminOpsRouter.get('/refunds', async (_req: Request, res: Response) => {
+  const refunds = await prisma.refund.findMany({
+    orderBy: { createdAt: 'desc' },
+    include: {
+      user: { select: { fullName: true, studentRegId: true } },
+      booking: { select: { bookingCode: true } },
+    },
+  });
+  return res.json({ success: true, refunds });
+});
+
+adminOpsRouter.post(
+  '/refunds/:id/process',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'processRefunds'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: processRefunds.',
+      });
+    }
+    const id = String(req.params.id);
+    const status =
+      req.body?.status === 'REJECTED' ? 'REJECTED' : 'COMPLETED';
+    const approvedAmountPaise =
+      typeof req.body?.approvedAmountPaise === 'number'
+        ? Math.max(0, req.body.approvedAmountPaise)
+        : undefined;
+    const transactionRef =
+      typeof req.body?.transactionRef === 'string'
+        ? req.body.transactionRef.trim()
+        : null;
+
+    const existing = await prisma.refund.findUnique({ where: { id } });
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Refund not found.' });
+    }
+
+    const refund = await prisma.refund.update({
+      where: { id },
+      data: {
+        status,
+        approvedAmountPaise:
+          approvedAmountPaise ?? existing.requestedAmountPaise,
+        transactionRef,
+        processedById: req.authUser!.id,
+        processedAt: new Date(),
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorUserId: req.authUser!.id,
+        targetUserId: refund.userId,
+        action: `REFUND_${status}`,
+        resourceType: 'Refund',
+        resourceId: id,
+      },
+    });
+
+    const amountDisplay = (
+      (refund.approvedAmountPaise ?? refund.requestedAmountPaise) / 100
+    ).toFixed(2);
+    await createNotification({
+      userId: refund.userId,
+      title: `Refund ${status === 'COMPLETED' ? 'Processed' : 'Update'}`,
+      message:
+        status === 'COMPLETED'
+          ? `Your refund of ₹${amountDisplay} has been processed.`
+          : 'Your refund request could not be approved.',
+      type: 'REFUND_UPDATE',
+      linkUrl: '/student/payments',
+    });
+
+    return res.json({ success: true, refund });
+  },
+);
+
+adminOpsRouter.get('/deposits', async (_req: Request, res: Response) => {
+  const deposits = await prisma.depositTransaction.findMany({
+    orderBy: { createdAt: 'desc' },
+    include: {
+      user: { select: { fullName: true, studentRegId: true } },
+      booking: { select: { bookingCode: true } },
+    },
+  });
+  return res.json({ success: true, deposits });
+});
+
+adminOpsRouter.post(
+  '/deposits/:id/refund',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'processRefunds'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: processRefunds.',
+      });
+    }
+    const id = String(req.params.id);
+    const status =
+      req.body?.status === 'FORFEITED'
+        ? 'FORFEITED'
+        : req.body?.status === 'CARRIED_FORWARD'
+          ? 'CARRIED_FORWARD'
+          : 'REFUNDED';
+    const remarks =
+      typeof req.body?.remarks === 'string' ? req.body.remarks.trim() : null;
+
+    const deposit = await prisma.depositTransaction.update({
+      where: { id },
+      data: {
+        status,
+        remarks,
+        refundDate: new Date(),
+        processedById: req.authUser!.id,
+      },
+    });
+    return res.json({ success: true, deposit });
+  },
+);
+
+/**
+ * Financial & Occupancy Reports
+ */
+adminOpsRouter.get('/reports', async (req: Request, res: Response) => {
+  try {
+    const range = typeof req.query.range === 'string' ? req.query.range : 'month';
+    const now = new Date();
+    let startFilter: Date | undefined;
+
+    if (range === 'today') {
+      startFilter = parseCalendarDate(getKolkataTodayIso());
+    } else if (range === 'week') {
+      startFilter = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    } else if (range === 'month') {
+      startFilter = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    } else if (range === 'year') {
+      startFilter = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
+    }
+
+    const [verifiedPayments, bookings, deposits, refunds, halls] =
+      await Promise.all([
+        prisma.payment.findMany({
+          where: {
+            status: 'VERIFIED',
+            ...(startFilter ? { createdAt: { gte: startFilter } } : {}),
+          },
+          include: {
+            booking: {
+              select: {
+                hallId: true,
+                baseFeePaise: true,
+                depositPaise: true,
+                discountPaise: true,
+              },
+            },
+          },
+        }),
+        prisma.booking.findMany({
+          where: startFilter ? { createdAt: { gte: startFilter } } : undefined,
+          select: { id: true, bookingStatus: true, hallId: true },
+        }),
+        prisma.depositTransaction.findMany({
+          where: startFilter ? { createdAt: { gte: startFilter } } : undefined,
+        }),
+        prisma.refund.findMany({
+          where: {
+            status: 'COMPLETED',
+            ...(startFilter ? { processedAt: { gte: startFilter } } : {}),
+          },
+        }),
+        prisma.hall.findMany({
+          orderBy: { displayOrder: 'asc' },
+          select: { id: true, name: true, code: true, totalCapacity: true },
+        }),
+      ]);
+
+    const totalRevenueCollectedPaise = verifiedPayments.reduce(
+      (sum, p) => sum + p.amountPaise,
+      0,
+    );
+    const membershipRevenuePaise = verifiedPayments.reduce(
+      (sum, p) =>
+        sum + Math.max(0, p.booking.baseFeePaise - p.booking.discountPaise),
+      0,
+    );
+    const heldDepositsPaise = deposits
+      .filter((d) => d.status === 'COLLECTED')
+      .reduce((sum, d) => sum + d.amountPaise, 0);
+    const refundedDepositsPaise = deposits
+      .filter((d) => d.status === 'REFUNDED')
+      .reduce((sum, d) => sum + d.amountPaise, 0);
+    const processedRefundsPaise = refunds.reduce(
+      (sum, r) => sum + (r.approvedAmountPaise ?? r.requestedAmountPaise),
+      0,
+    );
+
+    const hallBreakdown = halls.map((h) => {
+      const hallPayments = verifiedPayments.filter(
+        (p) => p.booking.hallId === h.id,
+      );
+      const hallBookings = bookings.filter((b) => b.hallId === h.id);
+      return {
+        hallId: h.id,
+        hallName: h.name,
+        hallCode: h.code,
+        totalCapacity: h.totalCapacity,
+        bookingsCount: hallBookings.length,
+        confirmedCount: hallBookings.filter(
+          (b) => b.bookingStatus === 'CONFIRMED',
+        ).length,
+        revenuePaise: hallPayments.reduce((s, p) => s + p.amountPaise, 0),
+      };
+    });
+
+    return res.json({
+      success: true,
+      report: {
+        range,
+        totalRevenueCollectedPaise,
+        membershipRevenuePaise,
+        heldDepositsPaise,
+        refundedDepositsPaise,
+        processedRefundsPaise,
+        totalBookings: bookings.length,
+        confirmedBookings: bookings.filter(
+          (b) => b.bookingStatus === 'CONFIRMED',
+        ).length,
+        cancelledBookings: bookings.filter(
+          (b) => b.bookingStatus === 'CANCELLED',
+        ).length,
+        hallBreakdown,
+      },
+    });
+  } catch (err) {
+    console.error('[AdminOps Reports] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to generate reports.' });
+  }
+});
+
+/**
+ * GET /api/admin/ops/reports/export?format=csv|xlsx|pdf&type=bookings|payments|memberships
+ */
+adminOpsRouter.get('/reports/export', async (req: Request, res: Response) => {
+  try {
+    if (!(await hasAdminPermission(req, 'viewReports'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: viewReports.',
+      });
+    }
+    const format = typeof req.query.format === 'string' ? req.query.format : 'csv';
+    const type = typeof req.query.type === 'string' ? req.query.type : 'bookings';
+
+    let headers: string[] = [];
+    let rows: (string | number)[][] = [];
+
+    if (type === 'payments') {
+      headers = [
+        'Receipt No',
+        'Booking Code',
+        'Student',
+        'Reg ID',
+        'Method',
+        'Amount (INR)',
+        'Status',
+        'UTR / Ref',
+        'Date',
+      ];
+      const items = await prisma.payment.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { fullName: true, studentRegId: true } },
+          booking: { select: { bookingCode: true } },
+        },
+      });
+      rows = items.map((p) => [
+        p.receiptNumber || '-',
+        p.booking.bookingCode,
+        p.user.fullName,
+        p.user.studentRegId || '-',
+        p.method,
+        (p.amountPaise / 100).toFixed(2),
+        p.status,
+        p.transactionRef || '-',
+        p.createdAt.toISOString().slice(0, 10),
+      ]);
+    } else if (type === 'memberships') {
+      headers = [
+        'Student',
+        'Reg ID',
+        'Hall',
+        'Seat',
+        'Slot',
+        'Plan',
+        'Start Date',
+        'End Date',
+        'Status',
+      ];
+      const items = await prisma.membership.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          user: { select: { fullName: true, studentRegId: true } },
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          timeSlot: { select: { name: true } },
+          plan: { select: { name: true } },
+        },
+      });
+      rows = items.map((m) => [
+        m.user.fullName,
+        m.user.studentRegId || '-',
+        m.hall.name,
+        m.seat.seatNumber,
+        m.timeSlot.name,
+        m.plan.name,
+        m.startDate.toISOString().slice(0, 10),
+        m.endDate.toISOString().slice(0, 10),
+        m.status,
+      ]);
+    } else {
+      headers = [
+        'Booking Code',
+        'Student',
+        'Reg ID',
+        'Hall',
+        'Seat',
+        'Plan',
+        'Start',
+        'End',
+        'Total (INR)',
+        'Status',
+      ];
+      const items = await prisma.booking.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          student: { select: { fullName: true, studentRegId: true } },
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          plan: { select: { name: true } },
+        },
+      });
+      rows = items.map((b) => [
+        b.bookingCode,
+        b.student.fullName,
+        b.student.studentRegId || '-',
+        b.hall.name,
+        b.seat.seatNumber,
+        b.plan.name,
+        b.startDate.toISOString().slice(0, 10),
+        b.endDate.toISOString().slice(0, 10),
+        (b.totalPayablePaise / 100).toFixed(2),
+        b.bookingStatus,
+      ]);
+    }
+
+    if (format === 'xlsx') {
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet(`Sankalp_${type}`);
+      sheet.addRow(headers);
+      sheet.getRow(1).font = { bold: true };
+      for (const r of rows) sheet.addRow(r);
+      const buffer = await workbook.xlsx.writeBuffer();
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="Sankalp_${type}_report.xlsx"`,
+      );
+      return res.send(Buffer.from(buffer));
+    }
+
+    if (format === 'pdf') {
+      const pdfBuffer = await new Promise<Buffer>((resolve, reject) => {
+        const doc = new PDFDocument({
+          size: 'A4',
+          layout: 'landscape',
+          margin: 32,
+        });
+        const chunks: Buffer[] = [];
+        doc.on('data', (c: Buffer) => chunks.push(c));
+        doc.on('end', () => resolve(Buffer.concat(chunks)));
+        doc.on('error', reject);
+
+        doc
+          .fontSize(15)
+          .fillColor('#29384C')
+          .text(`Sankalp Library — ${type.toUpperCase()} Report`);
+        doc
+          .fontSize(9)
+          .fillColor('#64748B')
+          .text(`Generated on ${new Date().toISOString().slice(0, 10)}`);
+        doc.moveDown(1);
+
+        doc.fontSize(8.5).fillColor('#29384C').text(headers.join('  |  '));
+        doc.moveDown(0.4);
+        for (const r of rows.slice(0, 100)) {
+          doc.fontSize(8).fillColor('#475569').text(r.join('  |  '));
+        }
+        doc.end();
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="Sankalp_${type}_report.pdf"`,
+      );
+      return res.send(pdfBuffer);
+    }
+
+    const csvEscape = (v: string | number) =>
+      `"${String(v).replace(/"/g, '""')}"`;
+    const csvContent = [
+      headers.map(csvEscape).join(','),
+      ...rows.map((r) => r.map(csvEscape).join(',')),
+    ].join('\n');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="Sankalp_${type}_report.csv"`,
+    );
+    return res.send(csvContent);
+  } catch (err) {
+    console.error('[AdminOps Export] Error:', err);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to export report.' });
+  }
+});
+
+/**
+ * Primary Admin Permission Delegation
+ */
+adminOpsRouter.get(
+  '/permissions',
+  requirePrimaryAdmin,
+  async (_req: Request, res: Response) => {
+    const admins = await prisma.user.findMany({
+      where: { role: 'ADMIN', isPrimaryAdmin: false },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        isActive: true,
+        adminPermission: true,
+      },
+    });
+    return res.json({ success: true, admins });
+  },
+);
+
+adminOpsRouter.put(
+  '/permissions/:adminId',
+  requirePrimaryAdmin,
+  async (req: Request, res: Response) => {
+    const adminId = String(req.params.adminId);
+    const body = req.body as Partial<Record<PermissionKey, boolean>>;
+    const permission = await prisma.adminPermission.upsert({
+      where: { userId: adminId },
+      update: {
+        ...(body.manageHalls !== undefined
+          ? { manageHalls: body.manageHalls }
+          : {}),
+        ...(body.manageSeats !== undefined
+          ? { manageSeats: body.manageSeats }
+          : {}),
+        ...(body.manageBookings !== undefined
+          ? { manageBookings: body.manageBookings }
+          : {}),
+        ...(body.managePlans !== undefined
+          ? { managePlans: body.managePlans }
+          : {}),
+        ...(body.verifyPayments !== undefined
+          ? { verifyPayments: body.verifyPayments }
+          : {}),
+        ...(body.configureQr !== undefined
+          ? { configureQr: body.configureQr }
+          : {}),
+        ...(body.applyDiscounts !== undefined
+          ? { applyDiscounts: body.applyDiscounts }
+          : {}),
+        ...(body.processRefunds !== undefined
+          ? { processRefunds: body.processRefunds }
+          : {}),
+        ...(body.viewReports !== undefined
+          ? { viewReports: body.viewReports }
+          : {}),
+        ...(body.accessDocuments !== undefined
+          ? { accessDocuments: body.accessDocuments }
+          : {}),
+      },
+      create: {
+        userId: adminId,
+        manageHalls: body.manageHalls ?? true,
+        manageSeats: body.manageSeats ?? true,
+        manageBookings: body.manageBookings ?? true,
+        managePlans: body.managePlans ?? true,
+        verifyPayments: body.verifyPayments ?? true,
+        configureQr: body.configureQr ?? true,
+        applyDiscounts: body.applyDiscounts ?? true,
+        processRefunds: body.processRefunds ?? true,
+        viewReports: body.viewReports ?? true,
+        accessDocuments: body.accessDocuments ?? true,
+      },
+    });
+    return res.json({ success: true, permission });
+  },
+);

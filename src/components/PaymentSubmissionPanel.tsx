@@ -1,0 +1,452 @@
+import { useEffect, useState } from 'react';
+import {
+  Banknote,
+  Check,
+  CheckCircle2,
+  Copy,
+  FileText,
+  Loader2,
+  QrCode,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { apiFetch } from '../services/apiClient';
+
+interface PaymentSubmissionPanelProps {
+  bookingId: string;
+  bookingCode?: string;
+  totalPayablePaise: number;
+  upiId?: string;
+  recipientName?: string;
+  qrUrl?: string | null;
+  instructions?: string;
+  submitLabel?: string;
+  onSuccess: (message: string) => void;
+}
+
+function fmtInr(paise: number): string {
+  return `₹${(paise / 100).toLocaleString('en-IN', {
+    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function PaymentSubmissionPanel({
+  bookingId,
+  bookingCode,
+  totalPayablePaise,
+  upiId = '',
+  recipientName = 'Sankalp Library',
+  qrUrl = null,
+  instructions = '',
+  submitLabel = 'Submit for Verification',
+  onSuccess,
+}: PaymentSubmissionPanelProps) {
+  const [method, setMethod] = useState<'UPI_QR' | 'CASH'>('UPI_QR');
+  const [transactionRef, setTransactionRef] = useState('');
+  const [receiptNumber, setReceiptNumber] = useState('');
+  const [paymentDate, setPaymentDate] = useState(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+      new Date(),
+    ),
+  );
+  const [remarks, setRemarks] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!file || file.type === 'application/pdf') {
+      setPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  const handleFilePick = (picked: File | null) => {
+    setError(null);
+    if (!picked) {
+      setFile(null);
+      return;
+    }
+    const allowed = [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'application/pdf',
+    ];
+    if (!allowed.includes(picked.type)) {
+      setError('Unsupported file type. Please upload JPG, PNG, WebP, or PDF.');
+      return;
+    }
+    if (picked.size > 5 * 1024 * 1024) {
+      setError('File size exceeds 5 MB limit.');
+      return;
+    }
+    setFile(picked);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) {
+      setError(
+        method === 'CASH'
+          ? 'Please upload your official cash payment receipt.'
+          : 'Please upload your UPI payment screenshot or PDF proof.',
+      );
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('paymentMethod', method);
+      fd.append('amountPaid', String(totalPayablePaise / 100));
+      fd.append('paymentDate', paymentDate);
+      if (method === 'UPI_QR') {
+        fd.append('transactionRef', transactionRef.trim());
+      } else {
+        fd.append('receiptNumber', receiptNumber.trim());
+      }
+      if (remarks.trim()) {
+        fd.append('remarks', remarks.trim());
+      }
+
+      const res = await apiFetch<{ success: boolean; message: string }>(
+        `/api/booking/${bookingId}/payment-proof`,
+        {
+          method: 'POST',
+          body: fd,
+        },
+      );
+      onSuccess(
+        res.message ||
+          'Your payment proof has been submitted successfully. Your cabin is temporarily reserved and will be confirmed after Admin verification.',
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to submit payment proof.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Payment Method Selector */}
+      <div>
+        <p className="mb-2 text-xs font-semibold text-[#29384C]">
+          Select Payment Method
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => {
+              setMethod('UPI_QR');
+              setError(null);
+            }}
+            className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left transition-all ${
+              method === 'UPI_QR'
+                ? 'border-[#477BC4] bg-[#E8F1FC]/75 ring-2 ring-[#477BC4]/25'
+                : 'border-[#E3EAF2] bg-white hover:bg-[#F4F8FF]/60'
+            }`}
+          >
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                method === 'UPI_QR'
+                  ? 'bg-[#477BC4] text-white'
+                  : 'bg-[#F4F8FF] text-[#477BC4]'
+              }`}
+            >
+              <QrCode className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-[#29384C]">
+                UPI / QR Code Payment
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Scan Admin QR &amp; upload screenshot
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMethod('CASH');
+              setError(null);
+            }}
+            className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-left transition-all ${
+              method === 'CASH'
+                ? 'border-[#477BC4] bg-[#E8F1FC]/75 ring-2 ring-[#477BC4]/25'
+                : 'border-[#E3EAF2] bg-white hover:bg-[#F4F8FF]/60'
+            }`}
+          >
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                method === 'CASH'
+                  ? 'bg-[#477BC4] text-white'
+                  : 'bg-[#F4F8FF] text-[#477BC4]'
+              }`}
+            >
+              <Banknote className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-bold text-[#29384C]">
+                Cash Payment (Reception)
+              </p>
+              <p className="text-[11px] text-[#64748B]">
+                Pay at library desk &amp; upload receipt
+              </p>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      {error ? (
+        <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-xs font-medium text-[#B91C1C]">
+          {error}
+        </div>
+      ) : null}
+
+      {method === 'UPI_QR' ? (
+        <div className="grid gap-5 rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4 sm:grid-cols-2">
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E3EAF2] bg-white p-4">
+            {qrUrl ? (
+              <img
+                src={qrUrl}
+                alt="Sankalp Library UPI QR Code"
+                className="h-44 w-44 rounded-lg object-contain"
+              />
+            ) : (
+              <div className="flex h-40 w-40 flex-col items-center justify-center rounded-lg border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
+                <QrCode className="mb-2 h-8 w-8 text-[#94A3B8]" />
+                QR not configured
+              </div>
+            )}
+            <p className="mt-2 text-[11px] font-medium text-[#64748B]">
+              Payee: {recipientName}
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <div className="rounded-xl border border-[#E3EAF2] bg-white p-3.5">
+              <p className="text-[11px] font-medium text-[#64748B]">
+                Total Payable Amount {bookingCode ? `(${bookingCode})` : ''}
+              </p>
+              <p className="mt-0.5 text-2xl font-bold text-[#29384C]">
+                {fmtInr(totalPayablePaise)}
+              </p>
+            </div>
+
+            {upiId ? (
+              <div className="rounded-xl border border-[#E3EAF2] bg-white p-3">
+                <p className="text-[11px] font-medium text-[#64748B]">UPI ID</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <code className="truncate text-xs font-semibold text-[#29384C]">
+                    {upiId}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(upiId);
+                      setCopiedUpi(true);
+                      setTimeout(() => setCopiedUpi(false), 2000);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E4EDFA] px-2.5 py-1 text-[11px] font-semibold text-[#477BC4]"
+                  >
+                    {copiedUpi ? (
+                      <>
+                        <Check className="h-3 w-3" /> Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" /> Copy
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {instructions ? (
+              <p className="text-xs leading-relaxed text-[#64748B]">
+                {instructions}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-[#E3EAF2] bg-[#FAF8F4] p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3EAF2] pb-3">
+            <div>
+              <p className="text-[11px] font-medium text-[#64748B]">
+                Payment Method: <strong className="text-[#29384C]">Cash</strong>
+              </p>
+              <p className="mt-0.5 text-lg font-bold text-[#29384C]">
+                Total Payable at Reception: {fmtInr(totalPayablePaise)}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 leading-relaxed text-[#475569]">
+            Please pay the total amount at the Sankalp Library reception and
+            collect your official payment receipt. Upload the receipt below to
+            complete your booking request.
+          </p>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {method === 'UPI_QR' ? (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                UPI Transaction Reference / UTR *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={6}
+                value={transactionRef}
+                onChange={(e) => setTransactionRef(e.target.value)}
+                placeholder="e.g. 432910928371"
+                className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2.5 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+              />
+            </div>
+          ) : (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                Receipt Number *
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={receiptNumber}
+                onChange={(e) => setReceiptNumber(e.target.value)}
+                placeholder="Enter reception receipt number"
+                className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2.5 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+              Payment Date *
+            </label>
+            <input
+              type="date"
+              required
+              value={paymentDate}
+              onChange={(e) => setPaymentDate(e.target.value)}
+              className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2.5 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+            />
+          </div>
+        </div>
+
+        {/* Receipt / Proof Upload with Preview, Replace & Remove */}
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+            {method === 'CASH'
+              ? 'Upload Cash Payment Receipt (JPG, PNG, WebP, PDF — Max 5 MB) *'
+              : 'Upload Payment Screenshot / PDF Proof (Max 5 MB) *'}
+          </label>
+
+          {!file ? (
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#477BC4]/50 bg-[#F4F8FF]/60 px-4 py-5 text-xs font-medium text-[#477BC4] hover:bg-[#E4EDFA]/50">
+              <Upload className="h-4 w-4" />
+              <span>Click to choose receipt / proof file</span>
+              <input
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.pdf"
+                className="sr-only"
+                onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+              />
+            </label>
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3">
+              <div className="flex items-center gap-3">
+                {previewUrl ? (
+                  <img
+                    src={previewUrl}
+                    alt="Receipt preview"
+                    className="h-14 w-14 rounded-lg border border-[#E3EAF2] object-cover"
+                  />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-lg border border-[#E3EAF2] bg-white text-[#477BC4]">
+                    <FileText className="h-6 w-6" />
+                  </span>
+                )}
+                <div className="text-xs">
+                  <p className="font-semibold text-[#29384C]">{file.name}</p>
+                  <p className="text-[#64748B]">
+                    {Math.round(file.size / 1024)} KB
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-xs">
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E3EAF2] bg-white px-3 py-1.5 font-semibold text-[#477BC4] hover:bg-[#F4F8FF]">
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Replace
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,.pdf"
+                    className="sr-only"
+                    onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setFile(null)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 font-semibold text-[#B91C1C]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+            Additional Remarks (Optional)
+          </label>
+          <input
+            type="text"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder={
+              method === 'CASH'
+                ? 'Collected by reception staff'
+                : 'Paid via GPay / PhonePe'
+            }
+            className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2.5 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+          />
+        </div>
+
+        <button
+          type="submit"
+          disabled={!file || submitting}
+          className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#477BC4] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#3A68A9] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {submitting ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <CheckCircle2 className="h-4 w-4" />
+          )}
+          {submitLabel}
+        </button>
+      </form>
+    </div>
+  );
+}

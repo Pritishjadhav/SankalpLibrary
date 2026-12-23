@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --color-bg-primary: #FFFFFF;
+  --color-bg-secondary: #F4F8FF;
+  --color-bg-warm: #F8F5EF;
+  --color-soft-blue: #E4EDFA;
+  --color-brand: #477BC4;
+  --color-brand-hover: #3666AB;
+  --color-champagne: #D8C5A5;
+  --color-heading: #29384C;
+  --color-body: #64748B;
+  --color-border: #E3EAF2;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-padding-top: 5.25rem;
+    font-family: var(--font-sans);
+    background-color: #FFFFFF;
+    color: #29384C;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+
+  body {
+    margin: 0;
+    background-color: #FFFFFF;
+    color: #64748B;
+    overflow-x: clip;
+    font-size: clamp(0.9375rem, 0.9rem + 0.18vw, 1.0625rem);
+    line-height: 1.65;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    color: #29384C;
+    letter-spacing: -0.02em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #477BC4;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums-jakarta {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <details> accordion smooth disclosure */
+details.sankalp-accordion::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.sankalp-accordion:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.sankalp-accordion::details-content {
+    transition: block-size 0.25s ease-in-out, content-visibility 0.25s ease-in-out, display 0.25s ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+/* Modal dialog scroll containment */
+dialog.sankalp-drawer:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sankalp-drawer::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(41, 56, 76, 0.26);
+  backdrop-filter: blur(3px);
+}
+
+/* Subtle ambient background animations (transform + opacity only, 20-40s) */
+@keyframes ambientFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(14px, -16px, 0) scale(1.03);
+  }
+}
+
+@keyframes ambientFloatReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-12px, 14px, 0) scale(0.98);
+  }
+}
+
+@keyframes ambientGradientDrift {
+  0%, 100% {
+    transform: translate3d(-2%, -1%, 0);
+  }
+  50% {
+    transform: translate3d(2%, 1.5%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-ambient-slow {
+    animation: ambientFloatSlow 28s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .animate-ambient-reverse {
+    animation: ambientFloatReverse 34s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .animate-ambient-drift {
+    animation: ambientGradientDrift 36s ease-in-out infinite;
+    will-change: transform;
+  }
+}
+

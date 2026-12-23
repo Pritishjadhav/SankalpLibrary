@@ -1,0 +1,189 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Loader2 } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
+import { DashboardLayout } from '../../layouts/DashboardLayout';
+import { apiFetch } from '../../services/apiClient';
+import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
+
+interface BookingDetail {
+  id: string;
+  bookingCode: string;
+  bookingStatus: string;
+  paymentStatus: string;
+  startDate: string;
+  endDate: string;
+  baseFeePaise: number;
+  depositPaise: number;
+  discountPaise: number;
+  totalPayablePaise: number;
+  paidPaise: number;
+  student: {
+    fullName: string;
+    studentRegId: string | null;
+    email: string;
+    studentProfile: { mobileNumber: string; whatsappNumber: string } | null;
+  };
+  hall: { name: string; code: string };
+  seat: { seatNumber: string };
+  timeSlot: { name: string; startTime: string; endTime: string };
+  plan: { name: string };
+  ticket: { ticketNumber: string } | null;
+  payments: Array<{
+    id: string;
+    receiptNumber: string | null;
+    amountPaise: number;
+    method: string;
+    status: string;
+    transactionRef: string | null;
+  }>;
+}
+
+export default function AdminBookingDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const [booking, setBooking] = useState<BookingDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!id) return;
+    void apiFetch<{ success: boolean; booking: BookingDetail }>(
+      `/api/admin/ops/bookings/${id}`,
+    )
+      .then((res) => setBooking(res.booking))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  return (
+    <DashboardLayout title="Booking Details" navItems={ADMIN_NAV_ITEMS}>
+      <div className="space-y-5">
+        <Link
+          to="/admin/bookings"
+          className="inline-flex items-center gap-2 rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2 text-xs font-semibold text-[#29384C] hover:bg-[#F4F8FF]"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Booking Management
+        </Link>
+
+        {loading || !booking ? (
+          <div className="flex items-center justify-center py-12 text-xs text-[#64748B]">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#477BC4]" />
+            Loading booking...
+          </div>
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2">
+            <div className="rounded-[20px] border border-[#E3EAF2] bg-white p-5 shadow-xs">
+              <p className="text-xs font-bold text-[#477BC4]">
+                {booking.bookingCode}
+              </p>
+              <h2 className="mt-1 text-lg font-bold text-[#29384C]">
+                {booking.student.fullName}
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                {booking.student.studentRegId} • {booking.student.email}
+              </p>
+              {booking.student.studentProfile ? (
+                <p className="mt-1 text-xs text-[#64748B]">
+                  Mobile: {booking.student.studentProfile.mobileNumber}
+                </p>
+              ) : null}
+
+              <dl className="mt-4 space-y-2 border-t border-[#E3EAF2] pt-4 text-xs">
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Study Hall & Seat</dt>
+                  <dd className="font-semibold text-[#29384C]">
+                    {booking.hall.name} — {booking.seat.seatNumber}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Time Slot</dt>
+                  <dd className="font-semibold text-[#29384C]">
+                    {booking.timeSlot.name} ({booking.timeSlot.startTime}–
+                    {booking.timeSlot.endTime})
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Plan & Validity</dt>
+                  <dd className="font-semibold text-[#29384C]">
+                    {booking.plan.name} ({booking.startDate.slice(0, 10)} →{' '}
+                    {booking.endDate.slice(0, 10)})
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Booking Status</dt>
+                  <dd className="font-bold text-[#477BC4]">
+                    {booking.bookingStatus}
+                  </dd>
+                </div>
+                {booking.ticket ? (
+                  <div className="flex justify-between">
+                    <dt className="text-[#64748B]">Ticket Number</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {booking.ticket.ticketNumber}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
+            </div>
+
+            <div className="rounded-[20px] border border-[#E3EAF2] bg-white p-5 shadow-xs">
+              <h3 className="text-sm font-bold text-[#29384C]">
+                Financial & Payment Breakdown
+              </h3>
+              <dl className="mt-4 space-y-2 text-xs">
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Membership Fee</dt>
+                  <dd className="font-semibold">
+                    ₹{(booking.baseFeePaise / 100).toLocaleString('en-IN')}
+                  </dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-[#64748B]">Refundable Deposit</dt>
+                  <dd className="font-semibold">
+                    ₹{(booking.depositPaise / 100).toLocaleString('en-IN')}
+                  </dd>
+                </div>
+                <div className="flex justify-between border-t border-[#E3EAF2] pt-2 text-sm font-bold text-[#29384C]">
+                  <dt>Total Payable</dt>
+                  <dd>
+                    ₹{(booking.totalPayablePaise / 100).toLocaleString('en-IN')}
+                  </dd>
+                </div>
+              </dl>
+
+              {booking.payments.length > 0 ? (
+                <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4">
+                  <p className="text-xs font-bold text-[#29384C]">
+                    Payments Recorded
+                  </p>
+                  {booking.payments.map((p) => (
+                    <div
+                      key={p.id}
+                      className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3 text-xs"
+                    >
+                      <div className="flex justify-between font-semibold">
+                        <span>
+                          {p.method} • ₹
+                          {(p.amountPaise / 100).toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-[#477BC4]">{p.status}</span>
+                      </div>
+                      {p.receiptNumber ? (
+                        <p className="mt-0.5 text-[11px] text-[#64748B]">
+                          Receipt: {p.receiptNumber}
+                        </p>
+                      ) : null}
+                      {p.transactionRef ? (
+                        <p className="text-[11px] text-[#64748B]">
+                          UTR: {p.transactionRef}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        )}
+      </div>
+    </DashboardLayout>
+  );
+}

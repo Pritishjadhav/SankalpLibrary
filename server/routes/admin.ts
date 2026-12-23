@@ -1,0 +1,886 @@
+import argon2 from 'argon2';
+import { Router } from 'express';
+import { z } from 'zod';
+import { strongPasswordSchema } from '../../src/schemas/authSchema';
+import { prisma } from '../db/prisma';
+import {
+  requireAuth,
+  requirePrimaryAdmin,
+  requireRole,
+  requireSameOrigin,
+} from '../middleware/auth';
+import { notifyActiveAdmins } from '../services/notificationService';
+import {
+  getSignedObjectUrl,
+  readPrivateObjectBuffer,
+} from '../services/storageService';
+import { generateRandomToken } from '../utils/crypto';
+import { buildDocumentDownloadFilename } from '../utils/filename';
+
+export const adminRouter = Router();
+
+adminRouter.use(requireAuth, requireRole('ADMIN'), requireSameOrigin);
+
+adminRouter.get('/profile', async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.authUser!.id },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+        isPrimaryAdmin: true,
+        mustChangePassword: true,
+        lastLoginAt: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+    const auditCount = await prisma.auditLog.count({
+      where: { actorUserId: req.authUser!.id },
+    });
+    return res.json({ success: true, admin: user, auditCount });
+  } catch (err) {
+    console.error('[Admin Profile] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not load administrator profile.',
+    });
+  }
+});
+
+const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Please enter your current password.'),
+    newPassword: strongPasswordSchema,
+    confirmPassword: z.string().min(1, 'Please confirm your new password.'),
+  })
+  .refine((d) => d.newPassword === d.confirmPassword, {
+    message: 'New passwords do not match.',
+    path: ['confirmPassword'],
+  });
+
+adminRouter.post('/change-password', async (req, res) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please check the password fields and try again.',
+      errors: parsed.error.flatten().fieldErrors,
+    });
+  }
+
+  const { currentPassword, newPassword } = parsed.data;
+  try {
+    const admin = await prisma.user.findUnique({
+      where: { id: req.authUser!.id },
+    });
+    if (!admin) {
+      return res.status(404).json({
+        success: false,
+        message: 'Administrator account not found.',
+      });
+    }
+
+    const valid = await argon2.verify(admin.passwordHash, currentPassword);
+    if (!valid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Current password is incorrect.',
+      });
+    }
+
+    const passwordHash = await argon2.hash(newPassword, {
+      type: argon2.argon2id,
+    });
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: admin.id },
+        data: { passwordHash, mustChangePassword: false },
+      }),
+      prisma.session.deleteMany({
+        where: {
+          userId: admin.id,
+          id: { not: req.authUser!.sessionId },
+        },
+      }),
+      prisma.auditLog.create({
+        data: {
+          actorUserId: admin.id,
+          targetUserId: admin.id,
+          action: 'ADMIN_PASSWORD_CHANGED',
+          resourceType: 'User',
+          resourceId: admin.id,
+          ipAddress: req.ip ?? null,
+        },
+      }),
+    ]);
+
+    return res.json({
+      success: true,
+      message: 'Administrator password updated successfully.',
+    });
+  } catch (err) {
+    console.error('[Admin Change Password] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to update password right now.',
+    });
+  }
+});
+
+function deriveNameFromEmail(email: string): string {
+  const local = email.split('@')[0] || 'Administrator';
+  const parts = local
+    .replace(/[._-]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'Administrator';
+  return parts
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+    .join(' ');
+}
+
+const addAdminSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(1, 'Please enter an email address.')
+    .email('Please enter a valid email address.')
+    .max(150),
+});
+
+adminRouter.get('/admins', async (req, res) => {
+  try {
+    const search =
+      typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const where: Record<string, unknown> = {
+      role: 'ADMIN',
+    };
+
+    if (search) {
+      where.OR = [
+        { fullName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    const admins = await prisma.user.findMany({
+      where,
+      orderBy: [{ isPrimaryAdmin: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+        isPrimaryAdmin: true,
+        isActive: true,
+        mustChangePassword: true,
+        lastLoginAt: true,
+        createdAt: true,
+      },
+    });
+
+    return res.json({ success: true, admins });
+  } catch (err) {
+    console.error('[Admin List Admins] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load administrator accounts.',
+    });
+  }
+});
+
+adminRouter.post('/admins', requirePrimaryAdmin, async (req, res) => {
+  const parsed = addAdminSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please enter a valid email address.',
+      errors: parsed.error.flatten().fieldErrors,
+    });
+  }
+
+  const { email } = parsed.data;
+
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { email },
+      select: { id: true, role: true },
+    });
+
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        message:
+          existing.role === 'STUDENT'
+            ? 'This email belongs to an existing student account and cannot be converted into an administrator.'
+            : 'An administrator account with this email address already exists.',
+      });
+    }
+
+    // In local development, initial password matches the email for testing;
+    // in production, generate a high-entropy random temporary password.
+    const initialPassword =
+      process.env.NODE_ENV === 'production'
+        ? generateRandomToken(16)
+        : email;
+
+    const passwordHash = await argon2.hash(initialPassword, {
+      type: argon2.argon2id,
+    });
+
+    const fullName = deriveNameFromEmail(email);
+
+    const created = await prisma.$transaction(async (tx) => {
+      const admin = await tx.user.create({
+        data: {
+          email,
+          fullName,
+          passwordHash,
+          role: 'ADMIN',
+          isPrimaryAdmin: false,
+          isActive: true,
+          mustChangePassword: true,
+          createdById: req.authUser!.id,
+        },
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          role: true,
+          isPrimaryAdmin: true,
+          isActive: true,
+          mustChangePassword: true,
+          lastLoginAt: true,
+          createdAt: true,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          targetUserId: admin.id,
+          action: 'CREATE_ADMIN',
+          resourceType: 'User',
+          resourceId: admin.id,
+          metadata: { email: admin.email },
+          ipAddress: req.ip ?? null,
+        },
+      });
+
+      return admin;
+    });
+
+    await notifyActiveAdmins({
+      title: 'New Administrator Added',
+      message: `${created.fullName} (${created.email}) was added as an administrator.`,
+      type: 'ADMIN_ADDED',
+      linkUrl: '/admin/admins',
+      relatedRecordId: created.id,
+      eventKey: `admin-added:${created.id}`,
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: `Administrator account created for ${created.email}.`,
+      admin: created,
+    });
+  } catch (err) {
+    console.error('[Admin Create Admin] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to create administrator account.',
+    });
+  }
+});
+
+adminRouter.delete(
+  '/admins/:adminId',
+  requirePrimaryAdmin,
+  async (req, res) => {
+    const targetId = String(req.params.adminId);
+    try {
+      const target = await prisma.user.findUnique({
+        where: { id: targetId },
+        select: {
+          id: true,
+          email: true,
+          role: true,
+          isPrimaryAdmin: true,
+          isActive: true,
+        },
+      });
+
+      if (!target || target.role !== 'ADMIN') {
+        return res.status(404).json({
+          success: false,
+          message: 'Administrator account not found.',
+        });
+      }
+
+      if (target.isPrimaryAdmin || target.id === req.authUser!.id) {
+        return res.status(403).json({
+          success: false,
+          message: 'The Primary Administrator account cannot be removed.',
+        });
+      }
+
+      if (!target.isActive) {
+        return res.status(400).json({
+          success: false,
+          message: 'This administrator account is already inactive.',
+        });
+      }
+
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: target.id },
+          data: { isActive: false },
+        }),
+        prisma.session.deleteMany({
+          where: { userId: target.id },
+        }),
+        prisma.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: target.id,
+            action: 'REMOVE_ADMIN',
+            resourceType: 'User',
+            resourceId: target.id,
+            metadata: { email: target.email },
+            ipAddress: req.ip ?? null,
+          },
+        }),
+      ]);
+
+      await notifyActiveAdmins({
+        title: 'Administrator Removed',
+        message: `Administrator access for ${target.email} was revoked.`,
+        type: 'ADMIN_REMOVED',
+        linkUrl: '/admin/admins',
+        relatedRecordId: target.id,
+        eventKey: `admin-removed:${target.id}`,
+      });
+
+      return res.json({
+        success: true,
+        message: `Administrator access has been revoked for ${target.email}.`,
+      });
+    } catch (err) {
+      console.error('[Admin Remove Admin] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Unable to remove administrator account.',
+      });
+    }
+  },
+);
+
+adminRouter.get('/stats', async (_req, res) => {
+  try {
+    const now = new Date();
+    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    const [
+      totalStudents,
+      completedProfiles,
+      maleStudents,
+      femaleStudents,
+      otherGenderStudents,
+      newRegistrationsThisMonth,
+      recentUsers,
+    ] = await Promise.all([
+      prisma.user.count({ where: { role: 'STUDENT' } }),
+      prisma.studentProfile.count({ where: { isComplete: true } }),
+      prisma.studentProfile.count({ where: { gender: 'Male' } }),
+      prisma.studentProfile.count({ where: { gender: 'Female' } }),
+      prisma.studentProfile.count({
+        where: { gender: { in: ['Other', 'Prefer not to say'] } },
+      }),
+      prisma.user.count({
+        where: {
+          role: 'STUDENT',
+          createdAt: { gte: startOfMonth },
+        },
+      }),
+      prisma.user.findMany({
+        where: { role: 'STUDENT' },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+        select: {
+          id: true,
+          studentRegId: true,
+          fullName: true,
+          email: true,
+          createdAt: true,
+          studentProfile: {
+            select: {
+              gender: true,
+              preparingFor: true,
+              highestEducation: true,
+              isComplete: true,
+              completionPercentage: true,
+            },
+          },
+          documents: {
+            where: { kind: 'PHOTO' },
+            select: {
+              storageKey: true,
+              mimeType: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const incompleteProfiles = Math.max(0, totalStudents - completedProfiles);
+
+    const recentRegistrations = await Promise.all(
+      recentUsers.map(async (u) => {
+        const photo = u.documents[0];
+        const photoUrl = photo
+          ? await getSignedObjectUrl(photo.storageKey, photo.mimeType, 300)
+          : null;
+        return {
+          id: u.id,
+          studentRegId: u.studentRegId,
+          fullName: u.fullName,
+          email: u.email,
+          createdAt: u.createdAt,
+          photoUrl,
+          gender: u.studentProfile?.gender ?? null,
+          preparingFor: u.studentProfile?.preparingFor ?? null,
+          highestEducation: u.studentProfile?.highestEducation ?? null,
+          isComplete: u.studentProfile?.isComplete ?? false,
+          completionPercentage: u.studentProfile?.completionPercentage ?? 0,
+        };
+      }),
+    );
+
+    return res.json({
+      success: true,
+      stats: {
+        totalStudents,
+        completedProfiles,
+        incompleteProfiles,
+        maleStudents,
+        femaleStudents,
+        otherGenderStudents,
+        newRegistrationsThisMonth,
+      },
+      recentRegistrations,
+    });
+  } catch (err) {
+    console.error('[Admin Stats] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load dashboard statistics.',
+    });
+  }
+});
+
+adminRouter.get('/students', async (req, res) => {
+  try {
+    const search =
+      typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const gender =
+      typeof req.query.gender === 'string' ? req.query.gender.trim() : '';
+    const preparingFor =
+      typeof req.query.preparingFor === 'string'
+        ? req.query.preparingFor.trim()
+        : '';
+    const highestEducation =
+      typeof req.query.highestEducation === 'string'
+        ? req.query.highestEducation.trim()
+        : '';
+    const status =
+      typeof req.query.status === 'string' ? req.query.status.trim() : '';
+    const fromDate =
+      typeof req.query.fromDate === 'string' ? req.query.fromDate.trim() : '';
+    const toDate =
+      typeof req.query.toDate === 'string' ? req.query.toDate.trim() : '';
+
+    const page = Math.max(1, Number(req.query.page || 1));
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit || 10)));
+    const skip = (page - 1) * limit;
+
+    const where: Record<string, unknown> = {
+      role: 'STUDENT',
+    };
+
+    if (search) {
+      where.OR = [
+        { fullName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: search, mode: 'insensitive' } },
+        { studentRegId: { contains: search, mode: 'insensitive' } },
+        {
+          studentProfile: {
+            mobileNumber: { contains: search, mode: 'insensitive' },
+          },
+        },
+      ];
+    }
+
+    if (fromDate || toDate) {
+      const createdAt: Record<string, Date> = {};
+      if (fromDate) {
+        const d = new Date(`${fromDate}T00:00:00.000Z`);
+        if (!Number.isNaN(d.getTime())) createdAt.gte = d;
+      }
+      if (toDate) {
+        const d = new Date(`${toDate}T23:59:59.999Z`);
+        if (!Number.isNaN(d.getTime())) createdAt.lte = d;
+      }
+      if (Object.keys(createdAt).length > 0) {
+        where.createdAt = createdAt;
+      }
+    }
+
+    const profileFilters: Record<string, unknown> = {};
+    if (gender) profileFilters.gender = gender;
+    if (preparingFor) profileFilters.preparingFor = preparingFor;
+    if (highestEducation) profileFilters.highestEducation = highestEducation;
+
+    if (status === 'complete') {
+      profileFilters.isComplete = true;
+    } else if (status === 'incomplete') {
+      where.AND = [
+        {
+          OR: [
+            { studentProfile: { is: null } },
+            { studentProfile: { is: { isComplete: false } } },
+          ],
+        },
+      ];
+    }
+
+    if (Object.keys(profileFilters).length > 0) {
+      where.studentProfile = { is: profileFilters };
+    }
+
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where }),
+      prisma.user.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          studentRegId: true,
+          fullName: true,
+          email: true,
+          createdAt: true,
+          studentProfile: {
+            select: {
+              gender: true,
+              mobileNumber: true,
+              preparingFor: true,
+              preparingForOther: true,
+              highestEducation: true,
+              highestEducationOther: true,
+              isComplete: true,
+              completionPercentage: true,
+            },
+          },
+          documents: {
+            where: { kind: 'PHOTO' },
+            select: {
+              storageKey: true,
+              mimeType: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const students = await Promise.all(
+      users.map(async (u) => {
+        const photo = u.documents[0];
+        const photoUrl = photo
+          ? await getSignedObjectUrl(photo.storageKey, photo.mimeType, 300)
+          : null;
+        return {
+          id: u.id,
+          studentRegId: u.studentRegId,
+          fullName: u.fullName,
+          email: u.email,
+          createdAt: u.createdAt,
+          photoUrl,
+          gender: u.studentProfile?.gender ?? '—',
+          mobileNumber: u.studentProfile?.mobileNumber ?? '—',
+          preparingFor:
+            u.studentProfile?.preparingForOther ||
+            u.studentProfile?.preparingFor ||
+            '—',
+          education:
+            u.studentProfile?.highestEducationOther ||
+            u.studentProfile?.highestEducation ||
+            '—',
+          isComplete: u.studentProfile?.isComplete ?? false,
+          completionPercentage: u.studentProfile?.completionPercentage ?? 0,
+        };
+      }),
+    );
+
+    return res.json({
+      success: true,
+      students,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
+    });
+  } catch (err) {
+    console.error('[Admin List Students] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load student records.',
+    });
+  }
+});
+
+adminRouter.get('/students/:id', async (req, res) => {
+  try {
+    const student = await prisma.user.findFirst({
+      where: { id: req.params.id, role: 'STUDENT' },
+      select: {
+        id: true,
+        studentRegId: true,
+        fullName: true,
+        email: true,
+        createdAt: true,
+        updatedAt: true,
+        studentProfile: true,
+        documents: {
+          select: {
+            id: true,
+            kind: true,
+            idProofType: true,
+            originalName: true,
+            mimeType: true,
+            sizeBytes: true,
+            storageKey: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: 'Student record not found.',
+      });
+    }
+
+    const photoDoc = student.documents.find((d) => d.kind === 'PHOTO');
+    const photoUrl = photoDoc
+      ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+      : null;
+
+    const idFrontDoc = student.documents.find((d) => d.kind === 'ID_FRONT');
+    const idBackDoc = student.documents.find((d) => d.kind === 'ID_BACK');
+    const resolvedIdProofType =
+      student.studentProfile?.idProofType ?? idFrontDoc?.idProofType ?? null;
+    const isPanCard = resolvedIdProofType === 'PAN Card';
+
+    return res.json({
+      success: true,
+      student: {
+        id: student.id,
+        studentRegId: student.studentRegId,
+        fullName: student.fullName,
+        email: student.email,
+        createdAt: student.createdAt,
+        updatedAt: student.updatedAt,
+        photoUrl,
+        photoDoc: photoDoc
+          ? {
+              id: photoDoc.id,
+              originalName: photoDoc.originalName,
+              mimeType: photoDoc.mimeType,
+              sizeBytes: photoDoc.sizeBytes,
+            }
+          : null,
+        profile: student.studentProfile,
+        identityDocuments: {
+          idProofType: resolvedIdProofType,
+          front: idFrontDoc
+            ? {
+                id: idFrontDoc.id,
+                originalName: idFrontDoc.originalName,
+                mimeType: idFrontDoc.mimeType,
+                sizeBytes: idFrontDoc.sizeBytes,
+              }
+            : null,
+          back:
+            !isPanCard && idBackDoc
+              ? {
+                  id: idBackDoc.id,
+                  originalName: idBackDoc.originalName,
+                  mimeType: idBackDoc.mimeType,
+                  sizeBytes: idBackDoc.sizeBytes,
+                }
+              : null,
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[Admin View Student] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load student profile.',
+    });
+  }
+});
+
+adminRouter.post('/students/:id/documents/:docId/reveal', async (req, res) => {
+  try {
+    const doc = await prisma.studentDocument.findFirst({
+      where: {
+        id: req.params.docId,
+        userId: req.params.id,
+      },
+      include: {
+        user: {
+          select: {
+            fullName: true,
+            studentProfile: { select: { fullName: true, idProofType: true } },
+          },
+        },
+      },
+    });
+
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Document not found.',
+      });
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        actorUserId: req.authUser!.id,
+        targetUserId: req.params.id,
+        action: 'VIEW_DOCUMENT',
+        resourceType: 'StudentDocument',
+        resourceId: doc.id,
+        metadata: {
+          kind: doc.kind,
+          idProofType:
+            doc.user.studentProfile?.idProofType ?? doc.idProofType ?? null,
+        },
+        ipAddress: req.ip ?? null,
+      },
+    });
+
+    const signedUrl = await getSignedObjectUrl(
+      doc.storageKey,
+      doc.mimeType,
+      180,
+    );
+
+    const downloadFilename = buildDocumentDownloadFilename({
+      studentName: doc.user.studentProfile?.fullName || doc.user.fullName,
+      kind: doc.kind,
+      idProofType:
+        doc.user.studentProfile?.idProofType ?? doc.idProofType ?? null,
+      mimeType: doc.mimeType,
+      originalName: doc.originalName,
+    });
+
+    return res.json({
+      success: true,
+      url: signedUrl,
+      mimeType: doc.mimeType,
+      originalName: doc.originalName,
+      downloadFilename,
+      expiresInSeconds: 180,
+    });
+  } catch (err) {
+    console.error('[Admin Reveal Document] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to generate secure document link.',
+    });
+  }
+});
+
+adminRouter.get('/students/:id/documents/:docId/download', async (req, res) => {
+  try {
+    const doc = await prisma.studentDocument.findFirst({
+      where: {
+        id: req.params.docId,
+        userId: req.params.id,
+      },
+      include: {
+        user: {
+          select: {
+            fullName: true,
+            studentProfile: { select: { fullName: true, idProofType: true } },
+          },
+        },
+      },
+    });
+
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Document not found.',
+      });
+    }
+
+    const buffer = await readPrivateObjectBuffer(doc.storageKey);
+
+    const filename = buildDocumentDownloadFilename({
+      studentName: doc.user.studentProfile?.fullName || doc.user.fullName,
+      kind: doc.kind,
+      idProofType:
+        doc.user.studentProfile?.idProofType ?? doc.idProofType ?? null,
+      mimeType: doc.mimeType,
+      originalName: doc.originalName,
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        actorUserId: req.authUser!.id,
+        targetUserId: req.params.id,
+        action: 'DOWNLOAD_DOCUMENT',
+        resourceType: 'StudentDocument',
+        resourceId: doc.id,
+        metadata: {
+          kind: doc.kind,
+          idProofType:
+            doc.user.studentProfile?.idProofType ?? doc.idProofType ?? null,
+          filename,
+        },
+        ipAddress: req.ip ?? null,
+      },
+    });
+
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${filename}"`,
+    );
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  } catch (err) {
+    console.error('[Admin Download Document] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to download document right now.',
+    });
+  }
+});

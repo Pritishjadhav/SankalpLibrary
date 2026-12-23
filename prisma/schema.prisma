@@ -1,0 +1,676 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+enum DocumentKind {
+  PHOTO
+  ID_FRONT
+  ID_BACK
+}
+
+enum GenderEligibility {
+  BOYS_AND_GIRLS
+  BOYS_ONLY
+  GIRLS_ONLY
+}
+
+enum SeatStatus {
+  AVAILABLE
+  MAINTENANCE
+}
+
+enum DurationUnit {
+  DAYS
+  WEEKS
+  MONTHS
+  YEARS
+}
+
+enum BookingStatus {
+  DRAFT
+  CHECKOUT_HOLD
+  PAYMENT_UNDER_REVIEW
+  ADDITIONAL_INFO_REQUIRED
+  CONFIRMED
+  REJECTED
+  CANCELLED
+  EXPIRED
+  COMPLETED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PROOF_SUBMITTED
+  UNDER_VERIFICATION
+  PARTIALLY_PAID
+  VERIFIED
+  REJECTED
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum MembershipStatus {
+  UPCOMING
+  ACTIVE
+  EXPIRING_SOON
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+}
+
+enum DepositStatus {
+  NOT_REQUIRED
+  COLLECTED
+  CARRIED_FORWARD
+  REFUND_PENDING
+  REFUNDED
+  FORFEITED
+}
+
+enum ReservationKind {
+  CHECKOUT_HOLD
+  CONFIRMED
+  ADMIN_HOLD
+}
+
+enum ReservationStatus {
+  ACTIVE
+  RELEASED
+  EXPIRED
+  CONVERTED
+}
+
+enum PaymentMethod {
+  UPI_QR
+  CASH
+  BANK_TRANSFER
+  OTHER
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  COMPLETED
+  REJECTED
+}
+
+model User {
+  id                  String               @id @default(cuid())
+  studentRegId        String?              @unique
+  fullName            String
+  email               String               @unique
+  passwordHash        String
+  role                Role                 @default(STUDENT)
+  isPrimaryAdmin      Boolean              @default(false)
+  isActive            Boolean              @default(true)
+  mustChangePassword  Boolean              @default(false)
+  lastLoginAt         DateTime?
+  createdById         String?
+  createdBy           User?                @relation("CreatedAdmins", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAdmins       User[]               @relation("CreatedAdmins")
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+
+  studentProfile      StudentProfile?
+  documents           StudentDocument[]
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  auditLogsAsActor    AuditLog[]           @relation("AuditActor")
+  auditLogsAsTarget   AuditLog[]           @relation("AuditTarget")
+  adminPermission     AdminPermission?
+  bookings            Booking[]            @relation("StudentBookings")
+  adminCreatedBookings Booking[]           @relation("AdminCreatedBookings")
+  memberships         Membership[]
+  payments            Payment[]            @relation("StudentPayments")
+  verifiedPayments    Payment[]            @relation("VerifiedByAdmin")
+  paymentProofs       PaymentProof[]
+  depositTransactions DepositTransaction[] @relation("StudentDeposits")
+  processedDeposits   DepositTransaction[] @relation("ProcessedByAdmin")
+  refunds             Refund[]             @relation("StudentRefunds")
+  processedRefunds    Refund[]             @relation("RefundProcessedBy")
+  notifications       Notification[]
+  updatedSettings     PaymentSettings[]
+
+  @@index([role, createdAt])
+  @@index([role, isActive])
+}
+
+model AdminPermission {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  manageHalls      Boolean  @default(true)
+  manageSeats      Boolean  @default(true)
+  manageBookings   Boolean  @default(true)
+  managePlans      Boolean  @default(true)
+  verifyPayments   Boolean  @default(true)
+  configureQr      Boolean  @default(true)
+  applyDiscounts   Boolean  @default(true)
+  processRefunds   Boolean  @default(true)
+  viewReports      Boolean  @default(true)
+  accessDocuments  Boolean  @default(true)
+  manageAdmins     Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model RegistrationCounter {
+  year      Int @id
+  lastValue Int @default(0)
+}
+
+model BookingCounter {
+  year      Int @id
+  lastValue Int @default(0)
+}
+
+model ReceiptCounter {
+  year      Int @id
+  lastValue Int @default(0)
+}
+
+model StudentProfile {
+  id                   String    @id @default(cuid())
+  userId               String    @unique
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  fullName             String
+  gender               String
+  dateOfBirth          DateTime?
+  email                String
+  mobileNumber         String
+  whatsappSameAsMobile Boolean   @default(false)
+  whatsappNumber       String
+
+  residentialAddress   String
+  villageCity          String
+  taluka               String
+  district             String
+  state                String
+  pinCode              String
+
+  idProofType          String
+
+  preparingFor         String
+  preparingForOther    String?
+
+  highestEducation     String
+  highestEducationOther String?
+  courseName           String?
+  institutionName      String?
+  completionYear       String?
+
+  privacyAcknowledged  Boolean   @default(false)
+  privacyAcknowledgedAt DateTime?
+  completionPercentage Int       @default(0)
+  isComplete           Boolean   @default(false)
+
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([gender])
+  @@index([preparingFor])
+  @@index([highestEducation])
+  @@index([isComplete])
+  @@index([createdAt])
+}
+
+model StudentDocument {
+  id           String       @id @default(cuid())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind         DocumentKind
+  idProofType  String?
+  storageKey   String
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([userId, kind])
+  @@index([userId])
+}
+
+model Hall {
+  id                     String            @id @default(cuid())
+  code                   String            @unique
+  name                   String
+  description            String
+  genderEligibility      GenderEligibility
+  totalCapacity          Int
+  openingHours           String            @default("06:00 AM – 10:00 PM")
+  photoStorageKey        String?
+  photoMimeType          String?
+  fallbackImageKey       String?
+  supportsTimeSlots      Boolean           @default(false)
+  allowSharedSlotBooking Boolean           @default(false)
+  isActive               Boolean           @default(true)
+  isUnderMaintenance     Boolean           @default(false)
+  maintenanceNote        String?
+  displayOrder           Int               @default(0)
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  facilities             HallFacility[]
+  seatLayout             SeatLayout?
+  seats                  Seat[]
+  hallTimeSlots          HallTimeSlot[]
+  planPricings           PlanPricing[]
+  bookings               Booking[]
+  reservations           SeatReservation[]
+  memberships            Membership[]
+
+  @@index([isActive, displayOrder])
+}
+
+model HallFacility {
+  id        String   @id @default(cuid())
+  hallId    String
+  hall      Hall     @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  name      String
+  iconKey   String   @default("check")
+  isEnabled Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([hallId, name])
+  @@index([hallId, isEnabled])
+}
+
+model SeatLayout {
+  id             String   @id @default(cuid())
+  hallId         String   @unique
+  hall           Hall     @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  rows           Int
+  columns        Int
+  aisleAfterCols Int[]    @default([])
+  entranceLabel  String   @default("Main Entrance")
+  updatedAt      DateTime @updatedAt
+}
+
+model Seat {
+  id              String            @id @default(cuid())
+  hallId          String
+  hall            Hall              @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  seatNumber      String
+  rowIndex        Int
+  colIndex        Int
+  side            String?
+  positionOrder   Int?
+  status          SeatStatus        @default(AVAILABLE)
+  isActive        Boolean           @default(true)
+  maintenanceNote String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  bookings        Booking[]
+  reservations    SeatReservation[]
+  memberships     Membership[]
+
+  @@unique([hallId, seatNumber])
+  @@index([hallId, isActive, status])
+}
+
+model StudyTimeSlot {
+  id            String            @id @default(cuid())
+  name          String            @unique
+  startTime     String
+  endTime       String
+  isFullDay     Boolean           @default(false)
+  isActive      Boolean           @default(true)
+  displayOrder  Int               @default(0)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  hallTimeSlots HallTimeSlot[]
+  planPricings  PlanPricing[]
+  bookings      Booking[]
+  reservations  SeatReservation[]
+  memberships   Membership[]
+}
+
+model HallTimeSlot {
+  id         String        @id @default(cuid())
+  hallId     String
+  hall       Hall          @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  timeSlotId String
+  timeSlot   StudyTimeSlot @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  isActive   Boolean       @default(true)
+
+  @@unique([hallId, timeSlotId])
+}
+
+model MembershipPlan {
+  id            String        @id @default(cuid())
+  name          String
+  description   String?
+  durationValue Int
+  durationUnit  DurationUnit
+  baseFeePaise  Int           @default(0)
+  depositPaise  Int           @default(0)
+  discountPaise Int           @default(0)
+  isActive      Boolean       @default(false)
+  effectiveFrom DateTime      @default(now())
+  displayOrder  Int           @default(0)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  pricings      PlanPricing[]
+  bookings      Booking[]
+  memberships   Membership[]
+
+  @@index([isActive, displayOrder])
+}
+
+model PlanPricing {
+  id           String         @id @default(cuid())
+  planId       String
+  plan         MembershipPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  hallId       String?
+  hall         Hall?          @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  timeSlotId   String?
+  timeSlot     StudyTimeSlot? @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  feePaise     Int
+  depositPaise Int?
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@unique([planId, hallId, timeSlotId])
+}
+
+model PaymentSettings {
+  id                    String        @id @default("default")
+  recipientName         String        @default("Sankalp Library")
+  upiId                 String        @default("")
+  instructions          String        @default("Scan the QR code or use the UPI ID to pay the exact total amount. Upload the payment screenshot and UTR/transaction reference after payment.")
+  qrStorageKey          String?
+  qrMimeType            String?
+  supportContact        String        @default("+91 7755999944")
+  activeMethod          PaymentMethod @default(UPI_QR)
+  checkoutHoldMinutes   Int           @default(15)
+  reviewExtensionHours  Int           @default(48)
+  maxAdvanceBookingDays Int           @default(30)
+  cancellationPolicy    String        @default("Cancellation requests are reviewed by library administration. Refundable security deposits are processed after verification.")
+  globalDepositPaise    Int           @default(0)
+  depositRefundable     Boolean       @default(true)
+  depositPolicy         String        @default("Refundable security deposit is returned upon membership completion without pending dues.")
+  reminderDaysCsv       String        @default("7,3,1")
+  updatedById           String?
+  updatedBy             User?         @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+  updatedAt             DateTime      @updatedAt
+}
+
+model Booking {
+  id                 String         @id @default(cuid())
+  bookingCode        String         @unique
+  idempotencyKey     String?        @unique
+  studentId          String
+  student            User           @relation("StudentBookings", fields: [studentId], references: [id], onDelete: Cascade)
+  hallId             String
+  hall               Hall           @relation(fields: [hallId], references: [id])
+  seatId             String
+  seat               Seat           @relation(fields: [seatId], references: [id])
+  timeSlotId         String
+  timeSlot           StudyTimeSlot  @relation(fields: [timeSlotId], references: [id])
+  planId             String
+  plan               MembershipPlan @relation(fields: [planId], references: [id])
+  startDate          DateTime
+  endDate            DateTime
+  bookingStatus      BookingStatus  @default(CHECKOUT_HOLD)
+  paymentStatus      PaymentStatus  @default(UNPAID)
+  baseFeePaise       Int
+  depositPaise       Int            @default(0)
+  discountPaise      Int            @default(0)
+  extraChargesPaise  Int            @default(0)
+  totalPayablePaise  Int
+  paidPaise          Int            @default(0)
+  isOfflineBooking   Boolean        @default(false)
+  createdByAdminId   String?
+  createdByAdmin     User?          @relation("AdminCreatedBookings", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  holdExpiresAt      DateTime?
+  confirmedAt        DateTime?
+  cancelledAt        DateTime?
+  cancellationReason String?
+  adminRemarks       String?
+  pricingSnapshot    Json
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  reservations       SeatReservation[]
+  membership         Membership?
+  payments           Payment[]
+  paymentProofs      PaymentProof[]
+  depositTxns        DepositTransaction[]
+  refunds            Refund[]
+  ticket             BookingTicket?
+
+  @@index([studentId, bookingStatus])
+  @@index([hallId, seatId, startDate, endDate])
+  @@index([bookingStatus, holdExpiresAt])
+  @@index([paymentStatus])
+}
+
+model SeatReservation {
+  id         String            @id @default(cuid())
+  bookingId  String?
+  booking    Booking?          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  hallId     String
+  hall       Hall              @relation(fields: [hallId], references: [id], onDelete: Cascade)
+  seatId     String
+  seat       Seat              @relation(fields: [seatId], references: [id], onDelete: Cascade)
+  timeSlotId String
+  timeSlot   StudyTimeSlot     @relation(fields: [timeSlotId], references: [id])
+  startDate  DateTime
+  endDate    DateTime
+  kind       ReservationKind
+  status     ReservationStatus @default(ACTIVE)
+  expiresAt  DateTime?
+  releasedAt DateTime?
+  remarks    String?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([seatId, status, startDate, endDate])
+  @@index([status, expiresAt])
+}
+
+model Membership {
+  id                    String           @id @default(cuid())
+  userId                String
+  user                  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookingId             String           @unique
+  booking               Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  hallId                String
+  hall                  Hall             @relation(fields: [hallId], references: [id])
+  seatId                String
+  seat                  Seat             @relation(fields: [seatId], references: [id])
+  timeSlotId            String
+  timeSlot              StudyTimeSlot    @relation(fields: [timeSlotId], references: [id])
+  planId                String
+  plan                  MembershipPlan   @relation(fields: [planId], references: [id])
+  startDate             DateTime
+  endDate               DateTime
+  status                MembershipStatus @default(UPCOMING)
+  depositPaise          Int              @default(0)
+  depositCarriedForward Boolean          @default(false)
+  renewedFromId         String?
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  @@index([userId, status])
+  @@index([status, endDate])
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  receiptNumber  String?       @unique
+  bookingId      String
+  booking        Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User          @relation("StudentPayments", fields: [userId], references: [id], onDelete: Cascade)
+  amountPaise    Int
+  method         PaymentMethod @default(UPI_QR)
+  transactionRef String?       @unique
+  cashReceiptNo  String?
+  isResubmission Boolean       @default(false)
+  paymentDate    DateTime      @default(now())
+  status         PaymentStatus @default(PROOF_SUBMITTED)
+  verifiedById   String?
+  verifiedBy     User?         @relation("VerifiedByAdmin", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedAt     DateTime?
+  remarks        String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  proofs         PaymentProof[]
+
+  @@index([bookingId, status])
+  @@index([userId, createdAt])
+}
+
+model PaymentProof {
+  id           String   @id @default(cuid())
+  paymentId    String
+  payment      Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  bookingId    String
+  booking      Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  storageKey   String
+  originalName String
+  mimeType     String
+  sizeBytes    Int
+  remarks      String?
+  submittedAt  DateTime @default(now())
+
+  @@index([bookingId])
+}
+
+model DepositTransaction {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation("StudentDeposits", fields: [userId], references: [id], onDelete: Cascade)
+  bookingId     String
+  booking       Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amountPaise   Int
+  status        DepositStatus @default(COLLECTED)
+  isRefundable  Boolean       @default(true)
+  refundRef     String?
+  refundDate    DateTime?
+  remarks       String?
+  processedById String?
+  processedBy   User?         @relation("ProcessedByAdmin", fields: [processedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  @@index([userId, status])
+}
+
+model Refund {
+  id                   String       @id @default(cuid())
+  bookingId            String
+  booking              Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  userId               String
+  user                 User         @relation("StudentRefunds", fields: [userId], references: [id], onDelete: Cascade)
+  requestedAmountPaise Int
+  approvedAmountPaise  Int?
+  status               RefundStatus @default(REQUESTED)
+  reason               String
+  transactionRef       String?
+  processedById        String?
+  processedBy          User?        @relation("RefundProcessedBy", fields: [processedById], references: [id], onDelete: SetNull)
+  processedAt          DateTime?
+  remarks              String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@index([bookingId, status])
+}
+
+model BookingTicket {
+  id           String   @id @default(cuid())
+  bookingId    String   @unique
+  booking      Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  ticketNumber String   @unique
+  qrPayload    String
+  issuedAt     DateTime @default(now())
+}
+
+model Notification {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recipientRole   Role?
+  title           String
+  message         String
+  type            String
+  linkUrl         String?
+  bookingId       String?
+  paymentId       String?
+  relatedRecordId String?
+  eventKey        String?
+  metadata        Json?
+  isRead          Boolean   @default(false)
+  readAt          DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@unique([userId, eventKey])
+  @@index([userId, isRead, createdAt])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  actorUserId  String
+  actor        User     @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: Cascade)
+  targetUserId String?
+  target       User?    @relation("AuditTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+  action       String
+  resourceType String
+  resourceId   String?
+  metadata     Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  @@index([actorUserId, createdAt])
+  @@index([targetUserId, createdAt])
+}
