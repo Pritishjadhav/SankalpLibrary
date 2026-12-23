@@ -9,6 +9,7 @@ import { HomePage } from './pages/HomePage';
 
 const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
 const TermsPage = lazy(() => import('./pages/TermsPage'));
+const LoginSelectionPage = lazy(() => import('./pages/LoginSelectionPage'));
 const StudentSignUpPage = lazy(() => import('./pages/StudentSignUpPage'));
 const StudentLoginPage = lazy(() => import('./pages/StudentLoginPage'));
 const AdminLoginPage = lazy(() => import('./pages/AdminLoginPage'));
@@ -106,6 +107,7 @@ export function App() {
               />
 
               {/* Authentication Routes */}
+              <Route path="/login" element={<LoginSelectionPage />} />
               <Route
                 path="/student/signup"
                 element={
