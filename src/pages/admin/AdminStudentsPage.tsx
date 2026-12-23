@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Search,
+  Trash2,
   User,
 } from 'lucide-react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { CustomSelect } from '../../components/CustomSelect';
+import { DeleteStudentModal } from '../../components/DeleteStudentModal';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import {
   EDUCATION_OPTIONS,
@@ -44,6 +47,12 @@ interface StudentsListResponse {
 
 export default function AdminStudentsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const initialDeletedMsg =
+    (location.state as { deletedMessage?: string } | null)?.deletedMessage ??
+    '';
+  const [deleteStudentId, setDeleteStudentId] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState(initialDeletedMsg);
 
   const search = searchParams.get('search') ?? '';
   const gender = searchParams.get('gender') ?? '';
@@ -215,6 +224,25 @@ export default function AdminStudentsPage() {
           </div>
         </div>
 
+        {successMessage ? (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-[#BBF7D0] bg-[#ECFDF5] p-4 text-sm font-medium text-[#15803D]"
+          >
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-5 w-5 shrink-0" />
+              <span>{successMessage}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuccessMessage('')}
+              className="cursor-pointer text-xs font-semibold text-[#15803D] hover:underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
         {error ? (
           <div
             role="alert"
@@ -258,9 +286,7 @@ export default function AdminStudentsPage() {
                       <th className="px-3 py-3.5">Gender</th>
                       <th className="px-3 py-3.5">Mobile Number</th>
                       <th className="px-3 py-3.5">Status</th>
-                      <th className="py-3.5 pr-5 pl-3 text-right">
-                        View Profile
-                      </th>
+                      <th className="py-3.5 pr-5 pl-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E3EAF2]">
@@ -306,17 +332,29 @@ export default function AdminStudentsPage() {
                           </span>
                         </td>
                         <td className="py-3 pr-5 pl-3 text-right whitespace-nowrap">
-                          <Link
-                            to={`/admin/students/${s.id}`}
-                            state={{ backSearch: detailLinkSearch }}
-                            className="group inline-flex items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#477BC4] transition-colors hover:border-[#477BC4]/45 hover:bg-[#F4F8FF]"
-                          >
-                            <span>View Profile</span>
-                            <ArrowRight
-                              className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
-                              aria-hidden="true"
-                            />
-                          </Link>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <Link
+                              to={`/admin/students/${s.id}`}
+                              state={{ backSearch: detailLinkSearch }}
+                              className="group inline-flex items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#477BC4] transition-colors hover:border-[#477BC4]/45 hover:bg-[#F4F8FF]"
+                            >
+                              <span>View Profile</span>
+                              <ArrowRight
+                                className="h-3.5 w-3.5 transition-transform duration-150 group-hover:translate-x-0.5"
+                                aria-hidden="true"
+                              />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteStudentId(s.id)}
+                              title={`Delete ${s.fullName}`}
+                              aria-label={`Delete ${s.fullName}`}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-2.5 py-1.5 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span className="hidden xl:inline">Delete</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -369,14 +407,24 @@ export default function AdminStudentsPage() {
                       </span>
                     </div>
 
-                    <Link
-                      to={`/admin/students/${s.id}`}
-                      state={{ backSearch: detailLinkSearch }}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#477BC4] px-4 py-2 text-xs font-semibold text-[#FFFFFF]"
-                    >
-                      <span>View Profile</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </Link>
+                    <div className="flex items-center gap-2">
+                      <Link
+                        to={`/admin/students/${s.id}`}
+                        state={{ backSearch: detailLinkSearch }}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#477BC4] px-4 py-2 text-xs font-semibold text-[#FFFFFF]"
+                      >
+                        <span>View Profile</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteStudentId(s.id)}
+                        className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs font-semibold text-[#DC2626]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -416,6 +464,16 @@ export default function AdminStudentsPage() {
           )}
         </div>
       </div>
+
+      <DeleteStudentModal
+        studentId={deleteStudentId}
+        onClose={() => setDeleteStudentId(null)}
+        onDeleted={(msg) => {
+          setDeleteStudentId(null);
+          setSuccessMessage(msg);
+          void fetchStudents();
+        }}
+      />
     </DashboardLayout>
   );
 }

@@ -512,6 +512,7 @@ adminRouter.get('/students', async (req, res) => {
 
     const where: Record<string, unknown> = {
       role: 'STUDENT',
+      deletedAt: null,
     };
 
     if (search) {
@@ -932,6 +933,286 @@ adminRouter.get('/students/:id/documents/:docId/download', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Unable to download document right now.',
+    });
+  }
+});
+
+adminRouter.get('/students/:id/delete-preview', async (req, res) => {
+  try {
+    const student = await prisma.user.findFirst({
+      where: { id: req.params.id, role: 'STUDENT', deletedAt: null },
+      select: {
+        id: true,
+        studentRegId: true,
+        fullName: true,
+        email: true,
+        documents: {
+          where: { kind: 'PHOTO' },
+          select: { storageKey: true, mimeType: true },
+          take: 1,
+        },
+        bookings: {
+          where: {
+            bookingStatus: {
+              in: [
+                'CONFIRMED',
+                'PAYMENT_UNDER_REVIEW',
+                'CHECKOUT_HOLD',
+                'ADDITIONAL_INFO_REQUIRED',
+              ],
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: {
+            bookingCode: true,
+            bookingStatus: true,
+            hall: { select: { code: true, name: true } },
+            seat: { select: { seatNumber: true } },
+          },
+        },
+        memberships: {
+          where: { status: { in: ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'] } },
+          orderBy: { startDate: 'desc' },
+          take: 1,
+          select: { status: true, plan: { select: { name: true } } },
+        },
+        payments: {
+          where: {
+            status: { in: ['UNPAID', 'PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
+          },
+          select: { amountPaise: true },
+        },
+        depositTransactions: {
+          where: { status: 'COLLECTED' },
+          select: { amountPaise: true },
+        },
+      },
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: 'Student account not found or already deleted.',
+      });
+    }
+
+    const photo = student.documents[0];
+    const photoUrl = photo
+      ? await getSignedObjectUrl(photo.storageKey, photo.mimeType, 180)
+      : null;
+
+    const activeBooking = student.bookings[0] ?? null;
+    const activeMembership = student.memberships[0] ?? null;
+    const pendingPaymentsPaise = student.payments.reduce(
+      (sum, p) => sum + p.amountPaise,
+      0,
+    );
+    const heldDepositsPaise = student.depositTransactions.reduce(
+      (sum, d) => sum + d.amountPaise,
+      0,
+    );
+
+    return res.json({
+      success: true,
+      preview: {
+        id: student.id,
+        fullName: student.fullName,
+        studentRegId: student.studentRegId,
+        email: student.email,
+        photoUrl,
+        allocatedHall: activeBooking
+          ? `${activeBooking.hall.code} — ${activeBooking.hall.name}`
+          : null,
+        allocatedCabin: activeBooking?.seat.seatNumber ?? null,
+        bookingStatus: activeBooking?.bookingStatus ?? null,
+        activeMembershipStatus: activeMembership
+          ? `${activeMembership.status.replace(/_/g, ' ')} (${activeMembership.plan.name})`
+          : 'None',
+        pendingPaymentsCount: student.payments.length,
+        pendingPaymentsPaise,
+        heldDepositsPaise,
+      },
+    });
+  } catch (err) {
+    console.error('[Admin Delete Student Preview] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load student deletion summary.',
+    });
+  }
+});
+
+const deleteStudentSchema = z.object({
+  confirmation: z.string().trim(),
+  reason: z.string().trim().max(400).optional(),
+});
+
+adminRouter.delete('/students/:id', async (req, res) => {
+  const parsed = deleteStudentSchema.safeParse(req.body ?? {});
+  if (!parsed.success || parsed.data.confirmation !== 'DELETE') {
+    return res.status(400).json({
+      success: false,
+      message: 'Please type DELETE to confirm student account deletion.',
+    });
+  }
+
+  const targetId = String(req.params.id);
+  const reason =
+    parsed.data.reason && parsed.data.reason.length > 0
+      ? parsed.data.reason
+      : 'Deleted by Administrator';
+  const now = new Date();
+
+  try {
+    const target = await prisma.user.findFirst({
+      where: { id: targetId, role: 'STUDENT' },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        studentRegId: true,
+        deletedAt: true,
+      },
+    });
+
+    if (!target || target.deletedAt) {
+      return res.status(404).json({
+        success: false,
+        message: 'Student account not found or already deleted.',
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Soft-delete user & revoke login access
+      await tx.user.update({
+        where: { id: target.id },
+        data: {
+          isActive: false,
+          deletedAt: now,
+          deletedById: req.authUser!.id,
+          deletionReason: reason,
+        },
+      });
+
+      // 2. Invalidate all active sessions
+      await tx.session.deleteMany({
+        where: { userId: target.id },
+      });
+
+      // 3. Cancel active & pending bookings
+      const activeBookings = await tx.booking.findMany({
+        where: {
+          studentId: target.id,
+          bookingStatus: {
+            in: [
+              'DRAFT',
+              'CHECKOUT_HOLD',
+              'PAYMENT_UNDER_REVIEW',
+              'ADDITIONAL_INFO_REQUIRED',
+              'CONFIRMED',
+            ],
+          },
+        },
+        select: { id: true },
+      });
+
+      const activeBookingIds = activeBookings.map((b) => b.id);
+      if (activeBookingIds.length > 0) {
+        await tx.booking.updateMany({
+          where: { id: { in: activeBookingIds } },
+          data: {
+            bookingStatus: 'CANCELLED',
+            cancelledAt: now,
+            cancellationReason: `Student account deleted: ${reason}`,
+          },
+        });
+
+        // 4. Release allocated & reserved cabins immediately
+        await tx.seatReservation.updateMany({
+          where: { bookingId: { in: activeBookingIds }, status: 'ACTIVE' },
+          data: { status: 'RELEASED', releasedAt: now },
+        });
+      }
+
+      // Also release any stray active reservations for this student's bookings
+      await tx.seatReservation.updateMany({
+        where: {
+          booking: { studentId: target.id },
+          status: 'ACTIVE',
+        },
+        data: { status: 'RELEASED', releasedAt: now },
+      });
+
+      // 5. Terminate active/expiring/upcoming memberships
+      await tx.membership.updateMany({
+        where: {
+          userId: target.id,
+          status: { in: ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'] },
+        },
+        data: { status: 'CANCELLED' },
+      });
+
+      // 6. Reject unverified pending payments & flag collected deposits for refund
+      await tx.payment.updateMany({
+        where: {
+          userId: target.id,
+          status: { in: ['UNPAID', 'PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
+        },
+        data: {
+          status: 'REJECTED',
+          remarks: `Student account deleted: ${reason}`,
+        },
+      });
+
+      await tx.depositTransaction.updateMany({
+        where: {
+          userId: target.id,
+          status: 'COLLECTED',
+        },
+        data: {
+          status: 'REFUND_PENDING',
+          remarks: `Flagged on student account deletion: ${reason}`,
+        },
+      });
+
+      // 7. Record AuditLog
+      await tx.auditLog.create({
+        data: {
+          actorUserId: req.authUser!.id,
+          targetUserId: target.id,
+          action: 'DELETE_STUDENT',
+          resourceType: 'User',
+          resourceId: target.id,
+          metadata: {
+            studentRegId: target.studentRegId,
+            email: target.email,
+            reason,
+            deletedAt: now.toISOString(),
+          },
+          ipAddress: req.ip ?? null,
+        },
+      });
+    });
+
+    await notifyActiveAdmins({
+      title: 'Student Account Deleted',
+      message: `${target.fullName} (${target.studentRegId || target.email}) was deleted and any allocated cabin has been released.`,
+      type: 'STUDENT_DELETED',
+      linkUrl: '/admin/students',
+      relatedRecordId: target.id,
+      eventKey: `student-deleted:${target.id}`,
+    });
+
+    return res.json({
+      success: true,
+      message: `${target.fullName}'s account has been deleted and any allocated cabin has been released.`,
+    });
+  } catch (err) {
+    console.error('[Admin Delete Student] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to delete student account. Please try again.',
     });
   }
 });

@@ -8,10 +8,12 @@ import {
   FileText,
   Loader2,
   Lock,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { DeleteStudentModal } from '../../components/DeleteStudentModal';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
@@ -114,6 +116,7 @@ interface AdminStudentDetailResponse {
 export default function AdminStudentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const backSearch =
     (location.state as { backSearch?: string } | null)?.backSearch ?? '';
   const prefersReducedMotion = useReducedMotion();
@@ -122,6 +125,7 @@ export default function AdminStudentDetailPage() {
   const [error, setError] = useState('');
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [previewModal, setPreviewModal] = useState<PreviewModalState | null>(
     null,
   );
@@ -236,13 +240,26 @@ export default function AdminStudentDetailPage() {
   return (
     <DashboardLayout title="Student Full Profile" navItems={ADMIN_NAV_ITEMS}>
       <div className="space-y-6">
-        <Link
-          to={`/admin/students${backSearch}`}
-          className="inline-flex items-center gap-2 text-sm font-semibold text-[#477BC4] hover:underline"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>Back to Student Management</span>
-        </Link>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            to={`/admin/students${backSearch}`}
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#477BC4] hover:underline"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back to Student Management</span>
+          </Link>
+
+          {data ? (
+            <button
+              type="button"
+              onClick={() => setDeleteModalOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Delete Student Account</span>
+            </button>
+          ) : null}
+        </div>
 
         {error ? (
           <div
@@ -859,6 +876,17 @@ export default function AdminStudentDetailPage() {
           </div>
         ) : null}
       </AnimatePresence>
+      <DeleteStudentModal
+        studentId={deleteModalOpen && id ? id : null}
+        onClose={() => setDeleteModalOpen(false)}
+        onDeleted={(msg) => {
+          setDeleteModalOpen(false);
+          navigate(`/admin/students${backSearch}`, {
+            replace: true,
+            state: { deletedMessage: msg },
+          });
+        }}
+      />
     </DashboardLayout>
   );
 }

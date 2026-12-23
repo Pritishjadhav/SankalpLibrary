@@ -196,7 +196,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       unreadAdminNotifications,
     ] = await Promise.all([
       prisma.user.findMany({
-        where: { role: 'STUDENT' },
+        where: { role: 'STUDENT', deletedAt: null },
         select: {
           id: true,
           isActive: true,

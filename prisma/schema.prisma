@@ -114,6 +114,9 @@ model User {
   role                Role                 @default(STUDENT)
   isPrimaryAdmin      Boolean              @default(false)
   isActive            Boolean              @default(true)
+  deletedAt           DateTime?
+  deletedById         String?
+  deletionReason      String?
   mustChangePassword  Boolean              @default(false)
   lastLoginAt         DateTime?
   createdById         String?
