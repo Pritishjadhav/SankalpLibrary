@@ -226,6 +226,17 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
           endDate: { gte: dayDate },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
+          booking: {
+            bookingStatus: {
+              in: [
+                'CONFIRMED',
+                'CHECKOUT_HOLD',
+                'PAYMENT_UNDER_REVIEW',
+                'ADDITIONAL_INFO_REQUIRED',
+              ],
+            },
+            student: { deletedAt: null },
+          },
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
         },
         select: {
@@ -235,6 +246,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
           booking: {
             select: {
               studentId: true,
+              bookingStatus: true,
               student: {
                 select: {
                   studentProfile: { select: { gender: true } },
@@ -247,6 +259,8 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       prisma.membership.findMany({
         where: {
           status: { in: ['ACTIVE', 'EXPIRING_SOON'] },
+          endDate: { gte: dayDate },
+          user: { deletedAt: null },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
@@ -271,6 +285,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       prisma.membership.count({
         where: {
           status: 'UPCOMING',
+          user: { deletedAt: null },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
@@ -278,6 +293,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       prisma.membership.count({
         where: {
           status: 'EXPIRED',
+          user: { deletedAt: null },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
@@ -291,6 +307,19 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
               'ADDITIONAL_INFO_REQUIRED',
             ],
           },
+          student: { deletedAt: null },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+        },
+        select: {
+          id: true,
+          pricingSnapshot: true,
+        },
+      }),
+      prisma.booking.findMany({
+        where: {
+          bookingStatus: 'CONFIRMED',
+          student: { deletedAt: null },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
@@ -301,14 +330,8 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       }),
       prisma.booking.count({
         where: {
-          bookingStatus: 'CONFIRMED',
-          ...(hallId ? { hallId } : {}),
-          ...(timeSlotId ? { timeSlotId } : {}),
-        },
-      }),
-      prisma.booking.count({
-        where: {
           bookingStatus: 'CANCELLED',
+          student: { deletedAt: null },
           ...(hallId ? { hallId } : {}),
           ...(timeSlotId ? { timeSlotId } : {}),
         },
@@ -331,6 +354,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       prisma.payment.findMany({
         where: {
           status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
+          user: { deletedAt: null },
         },
         select: {
           id: true,
@@ -563,6 +587,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       if (b) b.bookings++;
     }
 
+    const activeConfirmedStudentIds = new Set<string>();
     const activeConfirmedBoysIds = new Set<string>();
     const activeConfirmedGirlsIds = new Set<string>();
 
@@ -584,11 +609,15 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       const hallOtherIds = new Set<string>();
 
       for (const r of hallResv) {
-        if (r.kind === 'CONFIRMED') {
+        if (
+          r.kind === 'CONFIRMED' &&
+          r.booking?.bookingStatus === 'CONFIRMED'
+        ) {
           confirmedSeatIds.add(r.seatId);
           const sid = r.booking?.studentId;
           const g = r.booking?.student.studentProfile?.gender?.toUpperCase();
           if (sid) {
+            activeConfirmedStudentIds.add(sid);
             if (g === 'MALE') {
               hallBoysIds.add(sid);
               activeConfirmedBoysIds.add(sid);
@@ -654,17 +683,42 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         ? Math.round((confirmedOccupiedSeats / totalSeats) * 100)
         : 0;
 
+    const completedRenewals = confirmedBookings.filter((b) => {
+      const snap = b.pricingSnapshot as Record<string, unknown> | null;
+      return Boolean(snap?.isRenewal);
+    }).length;
+
+    const studentsWithActiveMemberships = new Set(
+      activeMembershipsList.map((m) => m.userId),
+    ).size;
+
+    const completedRefundsAllTimePaise = refundsList.reduce(
+      (sum, r) => sum + (r.approvedAmountPaise ?? r.requestedAmountPaise),
+      0,
+    );
+
+    const rejectedPaymentsCount = await prisma.payment.count({
+      where: { status: 'REJECTED' },
+    });
+
     return res.json({
       success: true,
       stats: {
         totalStudents,
         totalActiveStudents,
+        totalInactiveStudents: Math.max(0, totalStudents - totalActiveStudents),
         completedProfiles,
         incompleteProfiles,
         newRegistrationsThisMonth,
         registeredBoys,
         registeredGirls,
         registeredOtherGender,
+        studentsWithAllocatedCabins: activeConfirmedStudentIds.size,
+        studentsWithoutAllocatedCabins: Math.max(
+          0,
+          totalStudents - activeConfirmedStudentIds.size,
+        ),
+        studentsWithActiveMemberships,
         boysWithActiveMemberships: activeMemberBoysIds.size,
         girlsWithActiveMemberships: activeMemberGirlsIds.size,
         boysWithoutActiveBookings: Math.max(
@@ -691,8 +745,10 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         pendingCashApprovals,
         pendingUpiApprovals,
         pendingRenewalRequests,
+        completedRenewals,
+        rejectedPaymentsCount,
         unreadAdminNotifications,
-        confirmedBookings,
+        confirmedBookings: confirmedBookings.length,
         cancelledBookings,
       },
       membershipOverview: {
@@ -706,12 +762,19 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         expiringWithin7Days,
         expiredMemberships,
         pendingRenewalRequests,
+        completedRenewals,
       },
       financialOverview: {
-        totalRevenuePaise,
+        totalRevenuePaise: Math.max(
+          0,
+          totalRevenuePaise - completedRefundsAllTimePaise,
+        ),
         currentMonthRevenuePaise,
         todayRevenuePaise,
-        filteredRevenuePaise,
+        filteredRevenuePaise: Math.max(
+          0,
+          filteredRevenuePaise - processedRefundsPaise,
+        ),
         totalCashPaymentsPaise,
         totalCashCount,
         totalUpiPaymentsPaise,
@@ -3268,18 +3331,21 @@ adminOpsRouter.post(
 adminOpsRouter.get('/reports', async (req: Request, res: Response) => {
   try {
     const range = typeof req.query.range === 'string' ? req.query.range : 'month';
-    const now = new Date();
-    let startFilter: Date | undefined;
-
-    if (range === 'today') {
-      startFilter = parseCalendarDate(getKolkataTodayIso());
-    } else if (range === 'week') {
-      startFilter = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    } else if (range === 'month') {
-      startFilter = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    } else if (range === 'year') {
-      startFilter = new Date(Date.UTC(now.getUTCFullYear(), 0, 1));
-    }
+    const todayIso = getKolkataTodayIso();
+    const mappedPreset =
+      range === 'today'
+        ? 'today'
+        : range === 'week'
+          ? 'this_week'
+          : range === 'year'
+            ? 'this_year'
+            : range === 'all'
+              ? 'all'
+              : 'this_month';
+    const startFilter =
+      mappedPreset === 'all'
+        ? undefined
+        : resolveKolkataDateRange(mappedPreset, todayIso).startUtc;
 
     const [verifiedPayments, bookings, deposits, refunds, halls] =
       await Promise.all([

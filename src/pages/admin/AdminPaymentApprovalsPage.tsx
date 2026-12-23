@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Eye, Loader2, Search, User } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CustomSelect } from '../../components/CustomSelect';
 import { useNotifications } from '../../context/NotificationContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
@@ -40,12 +40,16 @@ interface SummaryData {
 
 export default function AdminPaymentApprovalsPage() {
   const { notifications } = useNotifications();
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab');
   const [tab, setTab] = useState<'pending' | 'approved' | 'rejected' | 'all'>(
-    'pending',
+    initialTab === 'approved' || initialTab === 'rejected' || initialTab === 'all'
+      ? initialTab
+      : 'pending',
   );
   const [search, setSearch] = useState('');
   const [hallId, setHallId] = useState('');
-  const [method, setMethod] = useState('');
+  const [method, setMethod] = useState(searchParams.get('method') ?? '');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [halls, setHalls] = useState<Array<{ id: string; name: string }>>([]);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Eye, Loader2, Plus, Search, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { CustomSelect } from '../../components/CustomSelect';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
@@ -22,10 +22,13 @@ interface BookingRow {
 }
 
 export default function AdminBookingsPage() {
+  const [searchParams] = useSearchParams();
   const [bookings, setBookings] = useState<BookingRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(
+    searchParams.get('status') ?? '',
+  );
   const [error, setError] = useState<string | null>(null);
 
   // Offline booking modal

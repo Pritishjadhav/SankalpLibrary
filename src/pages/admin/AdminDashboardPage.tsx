@@ -87,12 +87,16 @@ interface OpsStatsResponse {
   stats: {
     totalStudents: number;
     totalActiveStudents: number;
+    totalInactiveStudents: number;
     completedProfiles: number;
     incompleteProfiles: number;
     newRegistrationsThisMonth: number;
     registeredBoys: number;
     registeredGirls: number;
     registeredOtherGender: number;
+    studentsWithAllocatedCabins: number;
+    studentsWithoutAllocatedCabins: number;
+    studentsWithActiveMemberships: number;
     boysWithActiveMemberships: number;
     girlsWithActiveMemberships: number;
     boysWithoutActiveBookings: number;
@@ -113,6 +117,8 @@ interface OpsStatsResponse {
     pendingCashApprovals: number;
     pendingUpiApprovals: number;
     pendingRenewalRequests: number;
+    completedRenewals: number;
+    rejectedPaymentsCount: number;
     unreadAdminNotifications: number;
     confirmedBookings: number;
     cancelledBookings: number;
@@ -128,6 +134,7 @@ interface OpsStatsResponse {
     expiringWithin7Days: number;
     expiredMemberships: number;
     pendingRenewalRequests: number;
+    completedRenewals: number;
   };
   financialOverview: {
     totalRevenuePaise: number;
@@ -448,7 +455,7 @@ export default function AdminDashboardPage() {
           </div>
         ) : null}
 
-        {loading || !s || !fin || !mem || !an ? (
+        {loading ? (
           <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4">
             {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
               <div
@@ -456,6 +463,10 @@ export default function AdminDashboardPage() {
                 className="h-24 animate-pulse rounded-[18px] border border-[#E3EAF2] bg-[#FFFFFF]"
               />
             ))}
+          </div>
+        ) : !s || !fin || !mem || !an ? (
+          <div className="rounded-2xl border border-[#E3EAF2] bg-white p-6 text-center text-xs text-[#64748B]">
+            Unable to display dashboard metrics right now.
           </div>
         ) : (
           <>
@@ -484,6 +495,12 @@ export default function AdminDashboardPage() {
                     tone: 'bg-[#ECFDF5] text-[#059669]',
                   },
                   {
+                    label: 'Inactive Students',
+                    value: s.totalInactiveStudents,
+                    icon: Lock,
+                    tone: 'bg-[#F1F5F9] text-[#64748B]',
+                  },
+                  {
                     label: 'Male Students',
                     value: s.registeredBoys,
                     icon: Users,
@@ -494,6 +511,18 @@ export default function AdminDashboardPage() {
                     value: s.registeredGirls,
                     icon: Users,
                     tone: 'bg-[#FCE7F3] text-[#BE185D]',
+                  },
+                  {
+                    label: 'With Allocated Cabins',
+                    value: s.studentsWithAllocatedCabins,
+                    icon: Armchair,
+                    tone: 'bg-[#E4EDFA] text-[#477BC4]',
+                  },
+                  {
+                    label: 'Without Cabins',
+                    value: s.studentsWithoutAllocatedCabins,
+                    icon: Users,
+                    tone: 'bg-[#F8FAFC] text-[#64748B]',
                   },
                   {
                     label: 'Total Cabins',
@@ -599,13 +628,13 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Pending Cash Payment Approvals',
                     count: s.pendingCashApprovals,
-                    to: '/admin/payment-approvals',
+                    to: '/admin/payment-approvals?tab=pending&method=CASH',
                     tone: 'text-[#D97706] bg-[#FEF3C7]/60 border-[#FDE68A]',
                   },
                   {
                     label: 'Pending UPI Payment Approvals',
                     count: s.pendingUpiApprovals,
-                    to: '/admin/payment-approvals',
+                    to: '/admin/payment-approvals?tab=pending&method=UPI_QR',
                     tone: 'text-[#477BC4] bg-[#F4F8FF] border-[#D4E2F4]',
                   },
                   {
@@ -989,6 +1018,12 @@ export default function AdminDashboardPage() {
                     val: mem.pendingRenewalRequests,
                     to: '/admin/bookings',
                     tone: 'border-[#DDD6FE] bg-[#F1EDFA] text-[#5B4BB7]',
+                  },
+                  {
+                    label: 'Completed Renewals',
+                    val: mem.completedRenewals,
+                    to: '/admin/bookings',
+                    tone: 'border-[#BBF7D0] bg-[#ECFDF5]/60 text-[#15803D]',
                   },
                 ].map((m) => (
                   <Link
