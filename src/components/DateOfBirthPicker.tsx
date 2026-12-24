@@ -1,4 +1,3 @@
-import { Calendar } from 'lucide-react';
 import { CustomSelect } from './CustomSelect';
 
 interface DateOfBirthPickerProps {
@@ -61,31 +60,49 @@ export function DateOfBirthPicker({
   };
 
   return (
-    <div className="mt-1.5 grid grid-cols-3 gap-2.5">
-      <CustomSelect
-        value={day}
-        onChange={(d) => updatePart(year, month, d)}
-        options={days}
-        placeholder="Day"
-        hasError={hasError}
-        compact
-      />
-      <CustomSelect
-        value={month}
-        onChange={(m) => updatePart(year, m, day)}
-        options={MONTHS}
-        placeholder="Month"
-        hasError={hasError}
-        compact
-      />
-      <CustomSelect
-        value={year}
-        onChange={(y) => updatePart(y, month, day)}
-        options={YEARS.map((item) => ({ ...item, icon: Calendar }))}
-        placeholder="Year"
-        hasError={hasError}
-        compact
-      />
+    <div className="mt-1.5 grid grid-cols-12 gap-2 sm:gap-2.5">
+      <div className="col-span-4 sm:col-span-3">
+        <CustomSelect
+          value={day}
+          onChange={(d) => updatePart(year, month, d)}
+          options={days}
+          placeholder="Day"
+          hasError={hasError}
+          compact
+          dense
+          noTruncate
+          autoScrollSelected
+          menuClassName="min-w-full w-max max-w-[calc(100vw-2rem)]"
+        />
+      </div>
+      <div className="col-span-8 sm:col-span-5">
+        <CustomSelect
+          value={month}
+          onChange={(m) => updatePart(year, m, day)}
+          options={MONTHS}
+          placeholder="Month"
+          hasError={hasError}
+          compact
+          dense
+          noTruncate
+          autoScrollSelected
+          menuClassName="min-w-full w-max max-w-[calc(100vw-2rem)]"
+        />
+      </div>
+      <div className="col-span-12 sm:col-span-4">
+        <CustomSelect
+          value={year}
+          onChange={(y) => updatePart(y, month, day)}
+          options={YEARS}
+          placeholder="Year"
+          hasError={hasError}
+          compact
+          dense
+          noTruncate
+          autoScrollSelected
+          menuClassName="min-w-full w-max max-w-[calc(100vw-2rem)]"
+        />
+      </div>
     </div>
   );
 }
