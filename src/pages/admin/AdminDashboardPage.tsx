@@ -27,6 +27,7 @@ import {
   UserCog,
   Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { HallFloorPlan, type FloorPlanSeat } from '../../components/HallFloorPlan';
@@ -48,6 +49,11 @@ export const ADMIN_NAV_ITEMS: DashboardNavItem[] = [
     to: '/admin/payment-approvals',
     label: 'Payment Approvals',
     icon: BadgeCheck,
+  },
+  {
+    to: '/admin/cancellation-requests',
+    label: 'Cancellation Requests',
+    icon: XCircle,
   },
   { to: '/admin/payment-settings', label: 'Payment Settings', icon: Settings },
   { to: '/admin/reports', label: 'Reports & Analytics', icon: BarChart3 },

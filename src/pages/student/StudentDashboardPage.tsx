@@ -199,6 +199,7 @@ export default function StudentDashboardPage() {
           booking={allocatedBooking}
           membership={membership}
           loading={seatLoading}
+          onUpdated={() => void loadDashboardData()}
         />
 
         {/* 3. Live Membership Expiry Countdown */}

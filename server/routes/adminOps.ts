@@ -3718,3 +3718,439 @@ adminOpsRouter.put(
     return res.json({ success: true, permission });
   },
 );
+
+/**
+ * Seat Booking Cancellation Requests
+ */
+adminOpsRouter.get(
+  '/cancellation-requests/count',
+  async (_req: Request, res: Response) => {
+    try {
+      const pendingCount = await prisma.cancellationRequest.count({
+        where: { status: 'PENDING' },
+      });
+      return res.json({ success: true, pendingCount });
+    } catch (err) {
+      console.error('[Cancellation Count] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load pending cancellation count.',
+      });
+    }
+  },
+);
+
+adminOpsRouter.get(
+  '/cancellation-requests',
+  async (req: Request, res: Response) => {
+    try {
+      const tab = typeof req.query.tab === 'string' ? req.query.tab : 'pending';
+      const search =
+        typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+      const where: Record<string, unknown> = {};
+      if (tab === 'pending') where.status = 'PENDING';
+      else if (tab === 'approved') where.status = 'APPROVED';
+      else if (tab === 'rejected') where.status = 'REJECTED';
+
+      if (search) {
+        where.OR = [
+          { requestCode: { contains: search, mode: 'insensitive' } },
+          { reason: { contains: search, mode: 'insensitive' } },
+          { student: { fullName: { contains: search, mode: 'insensitive' } } },
+          {
+            student: {
+              studentRegId: { contains: search, mode: 'insensitive' },
+            },
+          },
+          { booking: { bookingCode: { contains: search, mode: 'insensitive' } } },
+          { seat: { seatNumber: { contains: search, mode: 'insensitive' } } },
+        ];
+      }
+
+      const [
+        allCount,
+        pendingCount,
+        approvedCount,
+        rejectedCount,
+        requestsRaw,
+      ] = await Promise.all([
+        prisma.cancellationRequest.count(),
+        prisma.cancellationRequest.count({ where: { status: 'PENDING' } }),
+        prisma.cancellationRequest.count({ where: { status: 'APPROVED' } }),
+        prisma.cancellationRequest.count({ where: { status: 'REJECTED' } }),
+        prisma.cancellationRequest.findMany({
+          where,
+          orderBy: { requestedAt: 'desc' },
+          take: 150,
+          include: {
+            student: {
+              select: {
+                id: true,
+                fullName: true,
+                studentRegId: true,
+                email: true,
+                documents: {
+                  where: { kind: 'PHOTO' },
+                  select: { storageKey: true, mimeType: true },
+                  take: 1,
+                },
+              },
+            },
+            hall: {
+              select: { id: true, code: true, name: true, displayOrder: true },
+            },
+            seat: { select: { id: true, seatNumber: true, rowIndex: true } },
+            membership: {
+              select: {
+                id: true,
+                status: true,
+                startDate: true,
+                endDate: true,
+                depositPaise: true,
+              },
+            },
+            booking: {
+              select: {
+                id: true,
+                bookingCode: true,
+                bookingStatus: true,
+                paymentStatus: true,
+                baseFeePaise: true,
+                depositPaise: true,
+                totalPayablePaise: true,
+                paidPaise: true,
+                startDate: true,
+                endDate: true,
+                plan: { select: { id: true, name: true } },
+                depositTxns: {
+                  select: { id: true, amountPaise: true, status: true },
+                },
+                refunds: {
+                  select: {
+                    id: true,
+                    requestedAmountPaise: true,
+                    approvedAmountPaise: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+            reviewedBy: {
+              select: { id: true, fullName: true, email: true },
+            },
+          },
+        }),
+      ]);
+
+      const requests = await Promise.all(
+        requestsRaw.map(async (r) => {
+          const photo = r.student.documents[0];
+          const photoUrl = photo
+            ? await getSignedObjectUrl(photo.storageKey, photo.mimeType, 300)
+            : null;
+          return {
+            ...r,
+            student: {
+              id: r.student.id,
+              fullName: r.student.fullName,
+              studentRegId: r.student.studentRegId,
+              email: r.student.email,
+              photoUrl,
+            },
+          };
+        }),
+      );
+
+      return res.json({
+        success: true,
+        summary: {
+          allCount,
+          pendingCount,
+          approvedCount,
+          rejectedCount,
+        },
+        requests,
+      });
+    } catch (err) {
+      console.error('[List Cancellation Requests] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load cancellation requests.',
+      });
+    }
+  },
+);
+
+adminOpsRouter.post(
+  '/cancellation-requests/:id/approve',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'manageBookings'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: manageBookings.',
+      });
+    }
+
+    const requestId = String(req.params.id);
+    const remarks =
+      typeof req.body?.remarks === 'string'
+        ? req.body.remarks.trim().slice(0, 500)
+        : '';
+    const now = new Date();
+
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        const existing = await tx.cancellationRequest.findUnique({
+          where: { id: requestId },
+          include: {
+            hall: { select: { code: true, name: true } },
+            seat: { select: { seatNumber: true } },
+            booking: {
+              select: {
+                id: true,
+                bookingCode: true,
+                bookingStatus: true,
+                paidPaise: true,
+                depositPaise: true,
+              },
+            },
+          },
+        });
+
+        if (!existing) {
+          throw new Error('NOT_FOUND');
+        }
+        if (existing.status !== 'PENDING') {
+          throw new Error('ALREADY_PROCESSED');
+        }
+
+        const updatedReq = await tx.cancellationRequest.updateMany({
+          where: { id: requestId, status: 'PENDING' },
+          data: {
+            status: 'APPROVED',
+            reviewedById: req.authUser!.id,
+            reviewedAt: now,
+            adminRemarks: remarks || null,
+          },
+        });
+        if (updatedReq.count === 0) {
+          throw new Error('ALREADY_PROCESSED');
+        }
+
+        await tx.booking.update({
+          where: { id: existing.bookingId },
+          data: {
+            bookingStatus: 'CANCELLED',
+            cancelledAt: now,
+            cancellationReason: existing.reason,
+            adminRemarks: remarks || null,
+          },
+        });
+
+        await tx.seatReservation.updateMany({
+          where: { bookingId: existing.bookingId, status: 'ACTIVE' },
+          data: {
+            status: 'RELEASED',
+            releasedAt: now,
+            remarks: `Cancellation approved (${existing.requestCode})`,
+          },
+        });
+
+        await tx.membership.updateMany({
+          where: {
+            bookingId: existing.bookingId,
+            status: { in: ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'] },
+          },
+          data: { status: 'CANCELLED' },
+        });
+
+        await tx.depositTransaction.updateMany({
+          where: { bookingId: existing.bookingId, status: 'COLLECTED' },
+          data: {
+            status: 'REFUND_PENDING',
+            remarks: `Booking cancelled (${existing.requestCode}). Pending Admin refund settlement.`,
+          },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: existing.studentId,
+            action: 'APPROVE_CANCELLATION_REQUEST',
+            resourceType: 'CancellationRequest',
+            resourceId: existing.id,
+            metadata: {
+              requestCode: existing.requestCode,
+              bookingCode: existing.booking.bookingCode,
+              hallCode: existing.hall.code,
+              seatNumber: existing.seat.seatNumber,
+              remarks: remarks || null,
+            },
+            ipAddress: req.ip ?? null,
+          },
+        });
+
+        return existing;
+      });
+
+      await createNotification({
+        userId: result.studentId,
+        recipientRole: 'STUDENT',
+        title: 'Cancellation Request Approved',
+        message: `Your cancellation request (${result.requestCode}) for ${result.hall.name}, Cabin ${result.seat.seatNumber} (${result.booking.bookingCode}) has been approved.${remarks ? ` Admin note: ${remarks}` : ''}`,
+        type: 'CANCELLATION_APPROVED',
+        linkUrl: '/student/bookings',
+        bookingId: result.bookingId,
+        relatedRecordId: result.id,
+        eventKey: `cancel-approved:${result.id}`,
+      });
+
+      await createNotification({
+        userId: result.studentId,
+        recipientRole: 'STUDENT',
+        title: 'Allocated Cabin Released',
+        message: `Cabin ${result.seat.seatNumber} in ${result.hall.name} has been released following cancellation approval of ${result.booking.bookingCode}.`,
+        type: 'CABIN_RELEASED',
+        linkUrl: '/student/dashboard',
+        bookingId: result.bookingId,
+        relatedRecordId: result.id,
+        eventKey: `cabin-released:${result.id}`,
+      });
+
+      return res.json({
+        success: true,
+        message: `Cancellation approved. Cabin ${result.seat.seatNumber} in ${result.hall.name} is now available.`,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message === 'NOT_FOUND') {
+        return res.status(404).json({
+          success: false,
+          message: 'Cancellation request not found.',
+        });
+      }
+      if (err instanceof Error && err.message === 'ALREADY_PROCESSED') {
+        return res.status(409).json({
+          success: false,
+          message: 'This cancellation request has already been processed.',
+        });
+      }
+      console.error('[Approve Cancellation] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to approve cancellation request.',
+      });
+    }
+  },
+);
+
+adminOpsRouter.post(
+  '/cancellation-requests/:id/reject',
+  async (req: Request, res: Response) => {
+    if (!(await hasAdminPermission(req, 'manageBookings'))) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission: manageBookings.',
+      });
+    }
+
+    const requestId = String(req.params.id);
+    const reason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason.trim().slice(0, 500)
+        : '';
+    if (reason.length < 3) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide a rejection reason (at least 3 characters).',
+      });
+    }
+
+    const now = new Date();
+
+    try {
+      const existing = await prisma.cancellationRequest.findUnique({
+        where: { id: requestId },
+        include: {
+          hall: { select: { code: true, name: true } },
+          seat: { select: { seatNumber: true } },
+          booking: { select: { bookingCode: true } },
+        },
+      });
+
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: 'Cancellation request not found.',
+        });
+      }
+      if (existing.status !== 'PENDING') {
+        return res.status(409).json({
+          success: false,
+          message: 'This cancellation request has already been processed.',
+        });
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const resUpdate = await tx.cancellationRequest.updateMany({
+          where: { id: requestId, status: 'PENDING' },
+          data: {
+            status: 'REJECTED',
+            reviewedById: req.authUser!.id,
+            reviewedAt: now,
+            adminRemarks: reason,
+          },
+        });
+        if (resUpdate.count === 0) return false;
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: existing.studentId,
+            action: 'REJECT_CANCELLATION_REQUEST',
+            resourceType: 'CancellationRequest',
+            resourceId: existing.id,
+            metadata: {
+              requestCode: existing.requestCode,
+              bookingCode: existing.booking.bookingCode,
+              reason,
+            },
+            ipAddress: req.ip ?? null,
+          },
+        });
+        return true;
+      });
+
+      if (!updated) {
+        return res.status(409).json({
+          success: false,
+          message: 'This cancellation request has already been processed.',
+        });
+      }
+
+      await createNotification({
+        userId: existing.studentId,
+        recipientRole: 'STUDENT',
+        title: 'Cancellation Request Rejected',
+        message: `Your cancellation request (${existing.requestCode}) for ${existing.hall.name}, Cabin ${existing.seat.seatNumber} (${existing.booking.bookingCode}) was rejected. Reason: ${reason}`,
+        type: 'CANCELLATION_REJECTED',
+        linkUrl: '/student/bookings',
+        bookingId: existing.bookingId,
+        relatedRecordId: existing.id,
+        eventKey: `cancel-rejected:${existing.id}`,
+      });
+
+      return res.json({
+        success: true,
+        message:
+          'Cancellation request rejected. The student booking and cabin allocation remain active.',
+      });
+    } catch (err) {
+      console.error('[Reject Cancellation] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to reject cancellation request.',
+      });
+    }
+  },
+);

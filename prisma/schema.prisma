@@ -105,6 +105,12 @@ enum RefundStatus {
   REJECTED
 }
 
+enum CancellationRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model User {
   id                  String               @id @default(cuid())
   studentRegId        String?              @unique
@@ -142,6 +148,8 @@ model User {
   processedDeposits   DepositTransaction[] @relation("ProcessedByAdmin")
   refunds             Refund[]             @relation("StudentRefunds")
   processedRefunds    Refund[]             @relation("RefundProcessedBy")
+  cancellationRequests         CancellationRequest[] @relation("StudentCancellationRequests")
+  reviewedCancellationRequests CancellationRequest[] @relation("ReviewedCancellationRequests")
   notifications       Notification[]
   updatedSettings     PaymentSettings[]
 
@@ -274,6 +282,7 @@ model Hall {
   bookings               Booking[]
   reservations           SeatReservation[]
   memberships            Membership[]
+  cancellationRequests   CancellationRequest[]
 
   @@index([isActive, displayOrder])
 }
@@ -321,6 +330,7 @@ model Seat {
   bookings        Booking[]
   reservations    SeatReservation[]
   memberships     Membership[]
+  cancellationRequests CancellationRequest[]
 
   @@unique([hallId, seatNumber])
   @@index([hallId, isActive, status])
@@ -458,6 +468,7 @@ model Booking {
   paymentProofs      PaymentProof[]
   depositTxns        DepositTransaction[]
   refunds            Refund[]
+  cancellationRequests CancellationRequest[]
   ticket             BookingTicket?
 
   @@index([studentId, bookingStatus])
@@ -512,6 +523,8 @@ model Membership {
   renewedFromId         String?
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
+
+  cancellationRequests  CancellationRequest[]
 
   @@index([userId, status])
   @@index([status, endDate])
@@ -601,6 +614,34 @@ model Refund {
   updatedAt            DateTime     @updatedAt
 
   @@index([bookingId, status])
+}
+
+model CancellationRequest {
+  id           String                    @id @default(cuid())
+  requestCode  String                    @unique
+  studentId    String
+  student      User                      @relation("StudentCancellationRequests", fields: [studentId], references: [id], onDelete: Cascade)
+  bookingId    String
+  booking      Booking                   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  membershipId String?
+  membership   Membership?               @relation(fields: [membershipId], references: [id], onDelete: SetNull)
+  hallId       String
+  hall         Hall                      @relation(fields: [hallId], references: [id])
+  seatId       String
+  seat         Seat                      @relation(fields: [seatId], references: [id])
+  reason       String
+  status       CancellationRequestStatus @default(PENDING)
+  requestedAt  DateTime                  @default(now())
+  reviewedById String?
+  reviewedBy   User?                     @relation("ReviewedCancellationRequests", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt   DateTime?
+  adminRemarks String?
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+
+  @@index([status, requestedAt])
+  @@index([bookingId, status])
+  @@index([studentId, status])
 }
 
 model BookingTicket {

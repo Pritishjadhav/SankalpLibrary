@@ -11,12 +11,27 @@ import {
   MapPin,
   RefreshCw,
   X,
+  XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiFetch } from '../services/apiClient';
 import { cn } from '../utils/cn';
 import { HallFloorPlan, type FloorPlanSeat } from './HallFloorPlan';
 import type { CountdownMembershipData } from './MembershipCountdownCard';
+import {
+  RequestCancellationModal,
+  type CancellationTarget,
+} from './RequestCancellationModal';
+
+export interface CancellationRequestItem {
+  id: string;
+  requestCode: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reason: string;
+  requestedAt: string;
+  reviewedAt: string | null;
+  adminRemarks: string | null;
+}
 
 export interface AllocatedBookingRecord {
   id: string;
@@ -26,6 +41,7 @@ export interface AllocatedBookingRecord {
   confirmedAt: string | null;
   bookingStatus: string;
   paymentStatus: string;
+  cancellationRequests?: CancellationRequestItem[];
   hall: {
     id: string;
     code: string;
@@ -168,16 +184,22 @@ export function MyAllocatedSeatCard({
   booking,
   membership,
   loading,
+  onUpdated,
 }: {
   booking: AllocatedBookingRecord | null;
   membership: CountdownMembershipData | null;
   loading: boolean;
+  onUpdated?: () => void;
 }) {
   const prefersReducedMotion = useReducedMotion();
   const [mapOpen, setMapOpen] = useState(false);
   const [mapLoading, setMapLoading] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [hallSeats, setHallSeats] = useState<HallSeatsResponse | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<CancellationTarget | null>(
+    null,
+  );
+  const [cancelBanner, setCancelBanner] = useState('');
 
   const openSeatLocation = useCallback(async () => {
     if (!booking) return;
@@ -277,6 +299,8 @@ export function MyAllocatedSeatCard({
   const isOfficiallyAllocated = statusInfo.mode === 'confirmed';
   const isExpired = statusInfo.mode === 'expired';
   const isPending = statusInfo.mode === 'pending';
+  const latestCancelReq = booking.cancellationRequests?.[0] ?? null;
+  const hasPendingCancel = latestCancelReq?.status === 'PENDING';
 
   return (
     <>
@@ -352,8 +376,74 @@ export function MyAllocatedSeatCard({
               <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
               <span>View My Seat Location</span>
             </button>
+
+            {isOfficiallyAllocated && !hasPendingCancel ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setCancelTarget({
+                    bookingId: booking.id,
+                    bookingCode: booking.bookingCode,
+                    hallNumber,
+                    hallName: booking.hall.name,
+                    cabinNumber: booking.seat.seatNumber,
+                    planName: booking.plan.name,
+                    startDate: membership?.startDate ?? booking.startDate,
+                    endDate: membership?.endDate ?? booking.endDate,
+                  })
+                }
+                className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Request Cancellation</span>
+              </button>
+            ) : null}
           </div>
         </div>
+
+        {cancelBanner ? (
+          <div
+            role="status"
+            className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-3 text-xs font-medium text-[#15803D]"
+          >
+            {cancelBanner}
+          </div>
+        ) : null}
+
+        {latestCancelReq && isOfficiallyAllocated ? (
+          <div
+            className={cn(
+              'mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs',
+              latestCancelReq.status === 'PENDING'
+                ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                : latestCancelReq.status === 'REJECTED'
+                  ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+                  : 'border-[#BBF7D0] bg-[#ECFDF5] text-[#15803D]',
+            )}
+          >
+            <div>
+              <span className="font-bold">
+                {latestCancelReq.status === 'PENDING'
+                  ? 'Cancellation Pending'
+                  : latestCancelReq.status === 'REJECTED'
+                    ? 'Cancellation Rejected'
+                    : 'Cancellation Approved'}
+              </span>
+              {latestCancelReq.status === 'PENDING' ? (
+                <span>
+                  {' '}
+                  • Your seat and membership remain active while Admin reviews
+                  your request ({latestCancelReq.requestCode}).
+                </span>
+              ) : latestCancelReq.status === 'REJECTED' ? (
+                <span>
+                  {' '}
+                  • Reason: {latestCancelReq.adminRemarks || 'Not specified'}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
 
         {/* Prominent Hall Number & Cabin Number Highlight */}
         <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -550,6 +640,14 @@ export function MyAllocatedSeatCard({
           </div>
         ) : null}
       </AnimatePresence>
+      <RequestCancellationModal
+        target={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onSubmitted={(msg) => {
+          setCancelBanner(msg);
+          onUpdated?.();
+        }}
+      />
     </>
   );
 }

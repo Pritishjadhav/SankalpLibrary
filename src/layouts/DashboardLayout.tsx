@@ -41,6 +41,7 @@ export function DashboardLayout({
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [pendingApprovals, setPendingApprovals] = useState(0);
+  const [pendingCancellations, setPendingCancellations] = useState(0);
 
   const latestNotifId = notifications[0]?.id;
   useEffect(() => {
@@ -48,12 +49,19 @@ export function DashboardLayout({
     let active = true;
     const loadCount = async () => {
       try {
-        const res = await apiFetch<{
-          success: boolean;
-          pendingCount: number;
-        }>('/api/admin/ops/payment-approvals/count');
-        if (active && res.success) {
-          setPendingApprovals(res.pendingCount);
+        const [approvalsRes, cancelRes] = await Promise.all([
+          apiFetch<{ success: boolean; pendingCount: number }>(
+            '/api/admin/ops/payment-approvals/count',
+          ),
+          apiFetch<{ success: boolean; pendingCount: number }>(
+            '/api/admin/ops/cancellation-requests/count',
+          ),
+        ]);
+        if (active && approvalsRes.success) {
+          setPendingApprovals(approvalsRes.pendingCount);
+        }
+        if (active && cancelRes.success) {
+          setPendingCancellations(cancelRes.pendingCount);
         }
       } catch {
         // ignore
@@ -118,6 +126,12 @@ export function DashboardLayout({
             {item.to === '/admin/payment-approvals' && pendingApprovals > 0 ? (
               <span className="rounded-full bg-[#FEF3C7] px-2 py-0.5 text-[10px] font-bold text-[#92400E]">
                 {pendingApprovals}
+              </span>
+            ) : null}
+            {item.to === '/admin/cancellation-requests' &&
+            pendingCancellations > 0 ? (
+              <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10px] font-bold text-[#B91C1C]">
+                {pendingCancellations}
               </span>
             ) : null}
             {(item.to === '/student/notifications' ||

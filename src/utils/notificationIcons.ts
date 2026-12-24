@@ -41,11 +41,18 @@ export function getNotificationVisual(type: string): {
       return { icon: CreditCard, tone: 'bg-[#FEF3C7] text-[#D97706]' };
     case 'PAYMENT_VERIFIED':
     case 'BOOKING_CONFIRMED':
+    case 'CANCELLATION_APPROVED':
+    case 'CABIN_RELEASED':
       return { icon: CheckCircle2, tone: 'bg-[#DCFCE7] text-[#15803D]' };
     case 'PAYMENT_REJECTED':
     case 'BOOKING_CANCELLED':
     case 'CANCELLATION_REQUEST':
+    case 'CANCELLATION_REJECTED':
       return { icon: XCircle, tone: 'bg-[#FEE2E2] text-[#DC2626]' };
+    case 'CANCELLATION_REQUEST_SUBMITTED':
+    case 'NEW_CANCELLATION_REQUEST':
+    case 'CANCELLATION_REQUEST_RESUBMITTED':
+      return { icon: Clock, tone: 'bg-[#FEF3C7] text-[#D97706]' };
     case 'SEAT_TRANSFERRED':
       return { icon: ArrowRightLeft, tone: 'bg-[#E4EDFA] text-[#477BC4]' };
     case 'RENEWAL_REQUESTED':

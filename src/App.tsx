@@ -54,6 +54,9 @@ const AdminPaymentApprovalsPage = lazy(
 const AdminPaymentApprovalDetailPage = lazy(
   () => import('./pages/admin/AdminPaymentApprovalDetailPage'),
 );
+const AdminCancellationRequestsPage = lazy(
+  () => import('./pages/admin/AdminCancellationRequestsPage'),
+);
 const AdminPaymentSettingsPage = lazy(
   () => import('./pages/admin/AdminPaymentSettingsPage'),
 );
@@ -208,6 +211,10 @@ export function App() {
                 <Route
                   path="/admin/payment-approvals/:paymentId"
                   element={<AdminPaymentApprovalDetailPage />}
+                />
+                <Route
+                  path="/admin/cancellation-requests"
+                  element={<AdminCancellationRequestsPage />}
                 />
                 <Route
                   path="/admin/payment-settings"

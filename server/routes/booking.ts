@@ -978,6 +978,9 @@ bookingRouter.get('/my', async (req, res) => {
           orderBy: { createdAt: 'desc' },
           include: { proofs: true },
         },
+        cancellationRequests: {
+          orderBy: { requestedAt: 'desc' },
+        },
       },
     });
     return res.json({ success: true, bookings });
@@ -999,16 +1002,22 @@ bookingRouter.get('/my-membership', async (req, res) => {
         where: { userId },
         orderBy: { startDate: 'desc' },
         include: {
-          hall: { select: { id: true, code: true, name: true } },
-          seat: { select: { id: true, seatNumber: true } },
+          hall: {
+            select: { id: true, code: true, name: true, displayOrder: true },
+          },
+          seat: { select: { id: true, seatNumber: true, rowIndex: true } },
           timeSlot: true,
           plan: true,
           booking: {
             select: {
               id: true,
               bookingCode: true,
+              bookingStatus: true,
               totalPayablePaise: true,
               paidPaise: true,
+              cancellationRequests: {
+                orderBy: { requestedAt: 'desc' },
+              },
             },
           },
         },
@@ -1548,6 +1557,14 @@ bookingRouter.post('/:bookingId/cancel', async (req, res) => {
       });
     }
 
+    if (booking.bookingStatus === 'CONFIRMED') {
+      return res.status(403).json({
+        success: false,
+        message:
+          'Confirmed seat bookings cannot be cancelled directly. Please submit a cancellation request for Admin approval.',
+      });
+    }
+
     if (
       ['CANCELLED', 'REJECTED', 'EXPIRED', 'COMPLETED'].includes(
         booking.bookingStatus,
@@ -1631,6 +1648,156 @@ bookingRouter.post('/:bookingId/cancel', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to cancel booking.',
+    });
+  }
+});
+
+bookingRouter.post('/:bookingId/cancellation-request', async (req, res) => {
+  try {
+    const userId = req.authUser!.id;
+    const reason = stripControlChars(
+      String(req.body?.reason ?? ''),
+    ).trim();
+
+    if (reason.length < 5 || reason.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Please provide a clear cancellation reason (between 5 and 500 characters).',
+      });
+    }
+
+    const booking = await prisma.booking.findFirst({
+      where: { id: String(req.params.bookingId), studentId: userId },
+      include: {
+        hall: { select: { id: true, code: true, name: true } },
+        seat: { select: { id: true, seatNumber: true } },
+        membership: { select: { id: true, status: true, endDate: true } },
+        student: { select: { fullName: true, studentRegId: true } },
+        cancellationRequests: {
+          orderBy: { requestedAt: 'desc' },
+        },
+      },
+    });
+
+    if (!booking) {
+      return res.status(404).json({
+        success: false,
+        message: 'Booking not found.',
+      });
+    }
+
+    if (booking.bookingStatus !== 'CONFIRMED') {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Only confirmed seat bookings are eligible for a cancellation request.',
+      });
+    }
+
+    const today = parseCalendarDate(getKolkataTodayIso());
+    if (
+      booking.membership?.status === 'EXPIRED' ||
+      booking.endDate < today
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'This booking has already expired.',
+      });
+    }
+
+    const hasPending = booking.cancellationRequests.some(
+      (r) => r.status === 'PENDING',
+    );
+    if (hasPending) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'A cancellation request is already pending Admin approval for this booking.',
+      });
+    }
+
+    const isResubmission = booking.cancellationRequests.some(
+      (r) => r.status === 'REJECTED',
+    );
+
+    const requestCode = `SLC-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const reqRecord = await tx.cancellationRequest.create({
+        data: {
+          requestCode,
+          studentId: userId,
+          bookingId: booking.id,
+          membershipId: booking.membership?.id ?? null,
+          hallId: booking.hallId,
+          seatId: booking.seatId,
+          reason,
+          status: 'PENDING',
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorUserId: userId,
+          targetUserId: userId,
+          action: isResubmission
+            ? 'RESUBMIT_CANCELLATION_REQUEST'
+            : 'SUBMIT_CANCELLATION_REQUEST',
+          resourceType: 'CancellationRequest',
+          resourceId: reqRecord.id,
+          metadata: {
+            requestCode: reqRecord.requestCode,
+            bookingCode: booking.bookingCode,
+            hallCode: booking.hall.code,
+            seatNumber: booking.seat.seatNumber,
+            reason,
+          },
+          ipAddress: req.ip ?? null,
+        },
+      });
+
+      return reqRecord;
+    });
+
+    await createNotification({
+      userId,
+      recipientRole: 'STUDENT',
+      title: 'Cancellation Request Submitted',
+      message: `Your cancellation request (${created.requestCode}) for ${booking.hall.name}, Cabin ${booking.seat.seatNumber} (${booking.bookingCode}) has been submitted successfully. Please wait for Admin approval.`,
+      type: 'CANCELLATION_REQUEST_SUBMITTED',
+      linkUrl: '/student/bookings',
+      bookingId: booking.id,
+      relatedRecordId: created.id,
+      eventKey: `cancel-req-student:${created.id}`,
+    });
+
+    await notifyActiveAdmins({
+      title: isResubmission
+        ? 'Cancellation Request Resubmitted'
+        : 'New Seat Cancellation Request',
+      message: `${booking.student.fullName} (${booking.student.studentRegId || 'Student'}) requested cancellation for ${booking.hall.name}, Cabin ${booking.seat.seatNumber} (${booking.bookingCode}).`,
+      type: isResubmission
+        ? 'CANCELLATION_REQUEST_RESUBMITTED'
+        : 'NEW_CANCELLATION_REQUEST',
+      linkUrl: '/admin/cancellation-requests',
+      bookingId: booking.id,
+      relatedRecordId: created.id,
+      eventKey: `cancel-req-admin:${created.id}`,
+      requiredPermission: 'manageBookings',
+    });
+
+    return res.status(201).json({
+      success: true,
+      request: created,
+      message:
+        'Your cancellation request has been submitted successfully. Please wait for Admin approval.',
+    });
+  } catch (err) {
+    console.error('[Cancellation Request] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to submit cancellation request.',
     });
   }
 });

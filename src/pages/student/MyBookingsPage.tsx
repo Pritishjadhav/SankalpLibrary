@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   CalendarCheck,
+  CheckCircle2,
   Download,
   Loader2,
   Upload,
   XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import type { CancellationRequestItem } from '../../components/MyAllocatedSeatCard';
+import {
+  RequestCancellationModal,
+  type CancellationTarget,
+} from '../../components/RequestCancellationModal';
+import { useNotifications } from '../../context/NotificationContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
@@ -20,11 +27,12 @@ interface StudentBookingItem {
   paymentStatus: string;
   totalPayablePaise: number;
   adminRemarks: string | null;
-  hall: { id: string; name: string; code: string };
+  hall: { id: string; name: string; code: string; displayOrder?: number };
   seat: { id: string; seatNumber: string };
   timeSlot: { id: string; name: string; startTime: string; endTime: string };
   plan: { id: string; name: string };
   ticket: { ticketNumber: string } | null;
+  cancellationRequests?: CancellationRequestItem[];
 }
 
 function formatInr(paise: number): string {
@@ -32,13 +40,18 @@ function formatInr(paise: number): string {
 }
 
 export default function MyBookingsPage() {
+  const { notifications } = useNotifications();
   const [bookings, setBookings] = useState<StudentBookingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [successBanner, setSuccessBanner] = useState('');
   const [uploadingId, setUploadingId] = useState<string | null>(null);
   const [utrInput, setUtrInput] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<CancellationTarget | null>(
+    null,
+  );
 
   const loadBookings = useCallback(async () => {
     setLoading(true);
@@ -55,9 +68,10 @@ export default function MyBookingsPage() {
     }
   }, []);
 
+  const latestNotifId = notifications[0]?.id;
   useEffect(() => {
     void loadBookings();
-  }, [loadBookings]);
+  }, [loadBookings, latestNotifId]);
 
   const handleProofSubmit = async (
     e: React.FormEvent,
@@ -109,6 +123,16 @@ export default function MyBookingsPage() {
   return (
     <DashboardLayout title="My Bookings" navItems={STUDENT_NAV_ITEMS}>
       <div className="space-y-5">
+        {successBanner ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-3 text-sm font-medium text-[#15803D]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{successBanner}</span>
+          </div>
+        ) : null}
+
         {error ? (
           <div className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-sm text-[#B91C1C]">
             {error}
@@ -146,6 +170,12 @@ export default function MyBookingsPage() {
                 'REJECTED',
               ].includes(b.bookingStatus);
               const isConfirmed = b.bookingStatus === 'CONFIRMED';
+              const latestCancelReq = b.cancellationRequests?.[0] ?? null;
+              const hasPendingCancel = latestCancelReq?.status === 'PENDING';
+              const hallNumMatch = /\d+/.exec(b.hall.code);
+              const hallNumber = hallNumMatch
+                ? `Hall No. ${Number(hallNumMatch[0])}`
+                : b.hall.code;
 
               return (
                 <div
@@ -170,6 +200,23 @@ export default function MyBookingsPage() {
                         >
                           {b.bookingStatus.replace(/_/g, ' ')}
                         </span>
+                        {latestCancelReq ? (
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                              latestCancelReq.status === 'PENDING'
+                                ? 'bg-[#FEF3C7] text-[#B45309]'
+                                : latestCancelReq.status === 'APPROVED'
+                                  ? 'bg-[#ECFDF5] text-[#15803D]'
+                                  : 'bg-[#FEE2E2] text-[#B91C1C]'
+                            }`}
+                          >
+                            {latestCancelReq.status === 'PENDING'
+                              ? 'Cancellation Pending'
+                              : latestCancelReq.status === 'APPROVED'
+                                ? 'Cancellation Approved'
+                                : 'Cancellation Rejected'}
+                          </span>
+                        ) : null}
                       </div>
                       <h3 className="mt-1 text-base font-bold text-[#29384C]">
                         {b.hall.name} — Seat {b.seat.seatNumber}
@@ -191,6 +238,12 @@ export default function MyBookingsPage() {
                       {b.adminRemarks ? (
                         <p className="mt-2 rounded-lg bg-[#F4F8FF] px-3 py-1.5 text-xs text-[#29384C]">
                           Admin Note: {b.adminRemarks}
+                        </p>
+                      ) : null}
+                      {latestCancelReq?.status === 'REJECTED' ? (
+                        <p className="mt-2 rounded-lg border border-[#FECACA] bg-[#FEF2F2] px-3 py-1.5 text-xs text-[#991B1B]">
+                          Cancellation Rejected:{' '}
+                          {latestCancelReq.adminRemarks || 'No reason provided.'}
                         </p>
                       ) : null}
                     </div>
@@ -219,16 +272,37 @@ export default function MyBookingsPage() {
                         </button>
                       ) : null}
 
-                      {!['CANCELLED', 'REJECTED', 'COMPLETED'].includes(
-                        b.bookingStatus,
-                      ) ? (
+                      {isConfirmed && !hasPendingCancel ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCancelTarget({
+                              bookingId: b.id,
+                              bookingCode: b.bookingCode,
+                              hallNumber,
+                              hallName: b.hall.name,
+                              cabinNumber: b.seat.seatNumber,
+                              planName: b.plan.name,
+                              startDate: b.startDate,
+                              endDate: b.endDate,
+                            })
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2]"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          Request Cancellation
+                        </button>
+                      ) : !isConfirmed &&
+                        !['CANCELLED', 'REJECTED', 'COMPLETED'].includes(
+                          b.bookingStatus,
+                        ) ? (
                         <button
                           type="button"
                           onClick={() => void handleCancelBooking(b.id)}
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#B91C1C]"
                         >
                           <XCircle className="h-3.5 w-3.5" />
-                          Cancel
+                          Cancel Hold
                         </button>
                       ) : null}
                     </div>
@@ -272,6 +346,15 @@ export default function MyBookingsPage() {
           </div>
         )}
       </div>
+
+      <RequestCancellationModal
+        target={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onSubmitted={(msg) => {
+          setSuccessBanner(msg);
+          void loadBookings();
+        }}
+      />
     </DashboardLayout>
   );
 }

@@ -1,40 +1,88 @@
-import { useEffect, useState } from 'react';
-import { Award, Loader2 } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Award, CheckCircle2, Loader2, XCircle } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   MembershipCountdownCard,
   type CountdownMembershipData,
 } from '../../components/MembershipCountdownCard';
+import type { CancellationRequestItem } from '../../components/MyAllocatedSeatCard';
+import {
+  RequestCancellationModal,
+  type CancellationTarget,
+} from '../../components/RequestCancellationModal';
+import { useNotifications } from '../../context/NotificationContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
+interface MembershipWithBooking extends CountdownMembershipData {
+  booking?: {
+    id: string;
+    bookingCode: string;
+    bookingStatus: string;
+    cancellationRequests?: CancellationRequestItem[];
+  };
+}
+
 export default function MyMembershipPage() {
-  const [memberships, setMemberships] = useState<CountdownMembershipData[]>([]);
+  const { notifications } = useNotifications();
+  const [memberships, setMemberships] = useState<MembershipWithBooking[]>([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [cancelTarget, setCancelTarget] = useState<CancellationTarget | null>(
+    null,
+  );
+  const [cancelBanner, setCancelBanner] = useState('');
 
-  useEffect(() => {
-    void apiFetch<{
-      success: boolean;
-      serverNow: string;
-      memberships: CountdownMembershipData[];
-    }>('/api/booking/my-membership')
-      .then((res) => {
-        if (res.serverNow) {
-          setServerOffsetMs(new Date(res.serverNow).getTime() - Date.now());
-        }
-        setMemberships(res.memberships);
-      })
-      .finally(() => setLoading(false));
+  const loadMembership = useCallback(async () => {
+    try {
+      const res = await apiFetch<{
+        success: boolean;
+        serverNow: string;
+        memberships: MembershipWithBooking[];
+      }>('/api/booking/my-membership');
+      if (res.serverNow) {
+        setServerOffsetMs(new Date(res.serverNow).getTime() - Date.now());
+      }
+      setMemberships(res.memberships);
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  const latestNotifId = notifications[0]?.id;
+  useEffect(() => {
+    void loadMembership();
+  }, [loadMembership, latestNotifId]);
 
   const primary = memberships[0] ?? null;
   const history = memberships.slice(1);
+  const latestCancelReq =
+    primary?.booking?.cancellationRequests?.[0] ?? null;
+  const isConfirmedActive =
+    primary &&
+    ['ACTIVE', 'EXPIRING_SOON'].includes(primary.status) &&
+    primary.booking?.bookingStatus === 'CONFIRMED';
+  const hasPendingCancel = latestCancelReq?.status === 'PENDING';
+
+  const hallNumMatch = primary ? /\d+/.exec(primary.hall.code) : null;
+  const hallNumber = hallNumMatch
+    ? `Hall No. ${Number(hallNumMatch[0])}`
+    : (primary?.hall.code ?? '');
 
   return (
     <DashboardLayout title="My Membership" navItems={STUDENT_NAV_ITEMS}>
       <div className="space-y-6">
+        {cancelBanner ? (
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-3 text-xs font-medium text-[#15803D]"
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{cancelBanner}</span>
+          </div>
+        ) : null}
+
         {loading ? (
           <div className="flex items-center justify-center py-16 text-sm text-[#64748B]">
             <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#477BC4]" />
@@ -63,6 +111,60 @@ export default function MyMembershipPage() {
               membership={primary}
               serverOffsetMs={serverOffsetMs}
             />
+
+            {isConfirmedActive ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
+                <div className="space-y-1 text-xs">
+                  <p className="font-bold text-[#29384C]">
+                    Seat Booking Cancellation
+                  </p>
+                  {latestCancelReq ? (
+                    <p
+                      className={
+                        latestCancelReq.status === 'PENDING'
+                          ? 'font-medium text-[#B45309]'
+                          : latestCancelReq.status === 'REJECTED'
+                            ? 'font-medium text-[#B91C1C]'
+                            : 'font-medium text-[#15803D]'
+                      }
+                    >
+                      {latestCancelReq.status === 'PENDING'
+                        ? `Cancellation Pending (${latestCancelReq.requestCode}) — Your membership and cabin remain active until Admin review.`
+                        : latestCancelReq.status === 'REJECTED'
+                          ? `Cancellation Rejected — Reason: ${latestCancelReq.adminRemarks || 'Not specified'}`
+                          : 'Cancellation Approved'}
+                    </p>
+                  ) : (
+                    <p className="text-[#64748B]">
+                      Need to discontinue your study cabin? Submit a
+                      cancellation request for Admin approval.
+                    </p>
+                  )}
+                </div>
+
+                {!hasPendingCancel && primary.booking ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCancelTarget({
+                        bookingId: primary.booking!.id,
+                        bookingCode: primary.booking!.bookingCode,
+                        hallNumber,
+                        hallName: primary.hall.name,
+                        cabinNumber: primary.seat.seatNumber,
+                        planName: primary.plan.name,
+                        startDate: primary.startDate,
+                        endDate: primary.endDate,
+                      })
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                  >
+                    <XCircle className="h-3.5 w-3.5" />
+                    <span>Request Cancellation</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
             {history.length > 0 ? (
               <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
@@ -95,6 +197,15 @@ export default function MyMembershipPage() {
           </>
         )}
       </div>
+
+      <RequestCancellationModal
+        target={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onSubmitted={(msg) => {
+          setCancelBanner(msg);
+          void loadMembership();
+        }}
+      />
     </DashboardLayout>
   );
 }
