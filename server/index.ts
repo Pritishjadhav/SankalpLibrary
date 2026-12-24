@@ -20,6 +20,9 @@ const port = Number(process.env.PORT || 3001);
 const allowedOrigins = [
   process.env.ALLOWED_ORIGIN || 'http://localhost:5173',
   process.env.APP_URL || 'http://localhost:5173',
+  ...(process.env.RAILWAY_PUBLIC_DOMAIN
+    ? [`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`]
+    : []),
   'http://localhost:5173',
   'http://localhost:5174',
 ];
@@ -65,6 +68,8 @@ if (process.env.NODE_ENV === 'production') {
   });
 }
 
-app.listen(port, () => {
-  console.log(`Sankalp Library API server listening on http://localhost:${port}`);
+app.listen(port, '0.0.0.0', () => {
+  console.log(
+    `Sankalp Library API server listening on http://0.0.0.0:${port}`,
+  );
 });
