@@ -1,5 +1,12 @@
-import { useMemo, useState } from 'react';
-import { Armchair, Check, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Armchair,
+  Check,
+  Maximize2,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 
 export interface FloorPlanSeat {
   id: string;
@@ -309,12 +316,120 @@ export function HallFloorPlan({
   aisleAfterCols = [],
   entranceLabel = 'Main Entrance',
 }: HallFloorPlanProps) {
-  const [zoom, setZoom] = useState(1);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartScaleRef = useRef<number>(1);
+
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [naturalSize, setNaturalSize] = useState({ width: 0, height: 0 });
+  const [fitMode, setFitMode] = useState(true);
+  const [manualScale, setManualScale] = useState(1);
 
   const isHall1 = hallCode === 'HALL-01';
   const isHall2 = hallCode === 'HALL-02';
   const isHall3 = hallCode === 'HALL-03';
   const isArchitectural = isHall1 || isHall2 || isHall3;
+
+  const measureLayout = useCallback(() => {
+    const vp = viewportRef.current;
+    const ct = contentRef.current;
+    if (vp) {
+      const style = window.getComputedStyle(vp);
+      const padX =
+        parseFloat(style.paddingLeft || '0') +
+        parseFloat(style.paddingRight || '0');
+      setContainerWidth(Math.max(0, vp.clientWidth - padX));
+    }
+    if (ct) {
+      setNaturalSize({
+        width: ct.offsetWidth,
+        height: ct.offsetHeight,
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    measureLayout();
+    const vp = viewportRef.current;
+    const ct = contentRef.current;
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        measureLayout();
+      });
+      if (vp) ro.observe(vp);
+      if (ct) ro.observe(ct);
+    }
+    window.addEventListener('resize', measureLayout);
+    window.addEventListener('orientationchange', measureLayout);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', measureLayout);
+      window.removeEventListener('orientationchange', measureLayout);
+    };
+  }, [measureLayout, hallCode, seats.length]);
+
+  const fitScale = useMemo(() => {
+    if (!containerWidth || !naturalSize.width) return 1;
+    const raw = containerWidth / naturalSize.width;
+    return Math.min(1, Math.max(0.35, Number(raw.toFixed(3))));
+  }, [containerWidth, naturalSize.width]);
+
+  const activeScale = fitMode ? fitScale : manualScale;
+
+  const handleZoomOut = () => {
+    const next = Math.max(0.35, Number((activeScale - 0.1).toFixed(2)));
+    setFitMode(false);
+    setManualScale(next);
+  };
+
+  const handleZoomIn = () => {
+    const next = Math.min(1.5, Number((activeScale + 0.1).toFixed(2)));
+    setFitMode(false);
+    setManualScale(next);
+  };
+
+  const handleFitToScreen = () => {
+    setFitMode(true);
+  };
+
+  const handleResetView = () => {
+    if (fitScale < 1) {
+      setFitMode(true);
+    } else {
+      setFitMode(false);
+      setManualScale(1);
+    }
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchStartDistRef.current = Math.hypot(dx, dy);
+      pinchStartScaleRef.current = activeScale;
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStartDistRef.current) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const ratio = dist / pinchStartDistRef.current;
+      const next = Math.min(
+        1.5,
+        Math.max(0.35, Number((pinchStartScaleRef.current * ratio).toFixed(2))),
+      );
+      setFitMode(false);
+      setManualScale(next);
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchStartDistRef.current = null;
+  };
 
   const hallStats = useMemo(() => {
     let available = 0;
@@ -455,23 +570,19 @@ export function HallFloorPlan({
         <div className="inline-flex items-center gap-1 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] p-1 text-xs shadow-2xs">
           <button
             type="button"
-            onClick={() =>
-              setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))
-            }
+            onClick={handleZoomOut}
             aria-label="Zoom out floor plan"
             title="Zoom out"
             className="cursor-pointer rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F4F8FF] hover:text-[#29384C]"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="min-w-[40px] text-center text-[11px] font-semibold text-[#29384C]">
-            {Math.round(zoom * 100)}%
+          <span className="tabular-nums-jakarta min-w-[42px] text-center text-[11px] font-semibold text-[#29384C]">
+            {Math.round(activeScale * 100)}%
           </span>
           <button
             type="button"
-            onClick={() =>
-              setZoom((z) => Math.min(1.25, Number((z + 0.1).toFixed(2))))
-            }
+            onClick={handleZoomIn}
             aria-label="Zoom in floor plan"
             title="Zoom in"
             className="cursor-pointer rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F4F8FF] hover:text-[#29384C]"
@@ -480,7 +591,21 @@ export function HallFloorPlan({
           </button>
           <button
             type="button"
-            onClick={() => setZoom(1)}
+            onClick={handleFitToScreen}
+            aria-label="Fit hall to screen"
+            title="Fit to screen"
+            className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
+              fitMode
+                ? 'bg-[#E4EDFA] text-[#477BC4]'
+                : 'text-[#64748B] hover:bg-[#F4F8FF] hover:text-[#477BC4]'
+            }`}
+          >
+            <Maximize2 className="h-3 w-3" />
+            <span>Fit</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetView}
             aria-label="Reset zoom"
             title="Reset view"
             className="cursor-pointer rounded-lg p-1.5 text-[#64748B] transition-colors hover:bg-[#F4F8FF] hover:text-[#477BC4]"
@@ -490,18 +615,41 @@ export function HallFloorPlan({
         </div>
       </div>
 
-      {/* Unified Floor Plan Viewport */}
-      <div className="overflow-x-auto rounded-2xl border border-[#E3EAF2] bg-[#F4F6F9]/70 p-3 sm:p-5">
-        {isArchitectural ? (
-          <div className="flex justify-start md:justify-center">
+      {/* Unified Floor Plan Viewport (auto-fit centered, touch-pannable when zoomed) */}
+      <div
+        ref={viewportRef}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="w-full overflow-auto rounded-2xl border border-[#E3EAF2] bg-[#F4F6F9]/70 p-2 sm:p-4"
+      >
+        <div className="flex min-w-full justify-center">
+          <div
+            style={
+              naturalSize.width > 0 && naturalSize.height > 0
+                ? {
+                    width: `${Math.ceil(naturalSize.width * activeScale)}px`,
+                    height: `${Math.ceil(naturalSize.height * activeScale)}px`,
+                  }
+                : undefined
+            }
+            className="relative shrink-0 overflow-visible"
+          >
             <div
+              ref={contentRef}
               style={{
-                transform: `scale(${zoom})`,
-                transformOrigin: 'top center',
+                transform: `scale(${activeScale})`,
+                transformOrigin: 'top left',
               }}
-              className="relative inline-flex flex-col gap-5 rounded-xl border-2 border-[#D2C9BC] bg-[#FAF8F4] p-5 shadow-[0_6px_24px_rgba(41,56,76,0.05)] transition-transform duration-200 motion-reduce:transition-none"
+              className={
+                isArchitectural
+                  ? 'relative inline-flex flex-col gap-5 rounded-xl border-2 border-[#D2C9BC] bg-[#FAF8F4] p-4 shadow-[0_6px_24px_rgba(41,56,76,0.05)] transition-transform duration-200 sm:p-5 motion-reduce:transition-none'
+                  : 'relative inline-flex flex-col items-center gap-3 rounded-xl border border-[#E3EAF2] bg-[#FAF8F4] p-4 transition-transform duration-200 motion-reduce:transition-none'
+              }
             >
-              {architecturalRows.map((row) => {
+              {isArchitectural ? (
+                <>
+                  {architecturalRows.map((row) => {
                 const isRow1 = row.rowNum === 1;
                 if (isRow1) {
                   return (
@@ -686,59 +834,95 @@ export function HallFloorPlan({
                   </div>
                 );
               })}
-            </div>
-          </div>
-        ) : (
-          /* Existing Standard Layout for Hall 02 (33 seats) and Hall 03 (34 seats) */
-          <div className="flex flex-col items-center gap-3">
-            <span className="rounded-full border border-[#E3EAF2] bg-[#FFFFFF] px-4 py-1 text-[11px] font-semibold text-[#477BC4]">
-              {entranceLabel}
-            </span>
-            <div className="mx-auto inline-flex flex-col items-center gap-2">
-              {genericRows.map((row) => (
-                <div key={row.rowIndex} className="flex items-center gap-1.5">
-                  <span className="w-6 text-right text-[10px] font-semibold text-[#94A3B8]">
-                    R{row.rowIndex}
-                  </span>
-                  {row.seats.map((seat) => {
-                    const isSelected = seat.id === selectedSeatId;
-                    const clickable =
-                      !readOnly &&
-                      (allowSelectingUnavailable ||
-                        seat.availabilityStatus === 'AVAILABLE' ||
-                        isSelected);
-                    const hasAisle = aisleAfterCols.includes(seat.colIndex);
-                    const c = getCabinColors(
-                      seat.availabilityStatus,
-                      isSelected,
-                      clickable,
-                    );
-                    return (
-                      <div
-                        key={seat.id}
-                        className={hasAisle ? 'mr-4 sm:mr-6' : ''}
-                      >
-                        <button
-                          type="button"
-                          disabled={!clickable}
-                          onClick={() => onSelectSeat(seat)}
-                          aria-label={`Seat ${seat.seatNumber} — ${seat.availabilityStatus}`}
-                          className={`flex h-10 w-11 flex-col items-center justify-center rounded-lg border text-[10px] font-bold transition-all sm:h-11 sm:w-12 ${c.shell} ${c.text}`}
+            </>
+          ) : (
+            /* Existing Standard Layout for custom/generic halls */
+            <>
+              <span className="rounded-full border border-[#E3EAF2] bg-[#FFFFFF] px-4 py-1 text-[11px] font-semibold text-[#477BC4]">
+                {entranceLabel}
+              </span>
+              <div className="mx-auto inline-flex flex-col items-center gap-2">
+                {genericRows.map((row) => (
+                  <div key={row.rowIndex} className="flex items-center gap-1.5">
+                    <span className="w-6 text-right text-[10px] font-semibold text-[#94A3B8]">
+                      R{row.rowIndex}
+                    </span>
+                    {row.seats.map((seat) => {
+                      const isSelected = seat.id === selectedSeatId;
+                      const clickable =
+                        !readOnly &&
+                        (allowSelectingUnavailable ||
+                          seat.availabilityStatus === 'AVAILABLE' ||
+                          isSelected);
+                      const hasAisle = aisleAfterCols.includes(seat.colIndex);
+                      const c = getCabinColors(
+                        seat.availabilityStatus,
+                        isSelected,
+                        clickable,
+                      );
+                      return (
+                        <div
+                          key={seat.id}
+                          className={hasAisle ? 'mr-4 sm:mr-6' : ''}
                         >
-                          <Armchair className="h-3 w-3 opacity-80" />
-                          <span className="mt-0.5 leading-none">
-                            {seat.seatNumber}
-                          </span>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+                          <button
+                            type="button"
+                            disabled={!clickable}
+                            onClick={() => onSelectSeat(seat)}
+                            aria-label={`Seat ${seat.seatNumber} — ${seat.availabilityStatus}`}
+                            className={`flex h-10 w-11 flex-col items-center justify-center rounded-lg border text-[10px] font-bold transition-all sm:h-11 sm:w-12 ${c.shell} ${c.text}`}
+                          >
+                            <Armchair className="h-3 w-3 opacity-80" />
+                            <span className="mt-0.5 leading-none">
+                              {seat.seatNumber}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
             </div>
           </div>
-        )}
+        </div>
       </div>
+
+      {/* Accessible Quick Cabin Selector on Small Screens */}
+      {!readOnly && !allowSelectingUnavailable ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E3EAF2] bg-[#FAFBFD] px-3.5 py-2.5 text-xs sm:hidden">
+          <label
+            htmlFor={`quick-cabin-${hallCode}`}
+            className="font-semibold text-[#29384C]"
+          >
+            Quick Select Available Cabin:
+          </label>
+          <select
+            id={`quick-cabin-${hallCode}`}
+            value={selectedSeatId ?? ''}
+            onChange={(e) => {
+              const found = seats.find((s) => s.id === e.target.value);
+              if (found) onSelectSeat(found);
+            }}
+            className="min-h-9 rounded-lg border border-[#E3EAF2] bg-white px-2.5 py-1 text-xs font-semibold text-[#29384C] focus:border-[#477BC4] focus:outline-none"
+          >
+            <option value="">Choose cabin...</option>
+            {seats
+              .filter(
+                (s) =>
+                  s.availabilityStatus === 'AVAILABLE' ||
+                  s.id === selectedSeatId,
+              )
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  Cabin {s.seatNumber} (Row {s.rowIndex})
+                </option>
+              ))}
+          </select>
+        </div>
+      ) : null}
     </div>
   );
 }
