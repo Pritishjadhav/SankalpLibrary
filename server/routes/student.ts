@@ -15,10 +15,11 @@ import {
 import { calculateProfileCompletion } from '../services/profileCompletionService';
 import {
   deletePrivateObject,
-  getSignedObjectUrl,
+  readPrivateObjectBuffer,
   storePrivateObject,
   validateMagicBytes,
 } from '../services/storageService';
+import { buildDocumentDownloadFilename } from '../utils/filename';
 import { stripControlChars } from '../utils/sanitize';
 import {
   createNotification,
@@ -77,14 +78,18 @@ async function buildStudentProfileResponse(userId: string) {
       mimeType: string;
       sizeBytes: number;
       url: string;
+      downloadUrl: string;
+      updatedAt: Date;
     }
   > = {};
 
   for (const doc of user.documents) {
+    const version = encodeURIComponent(String(doc.updatedAt.getTime()));
     const url =
       doc.kind === 'PHOTO'
-        ? `/api/auth/me/photo?v=${encodeURIComponent(String(doc.updatedAt.getTime()))}`
-        : await getSignedObjectUrl(doc.storageKey, doc.mimeType, 1800);
+        ? `/api/auth/me/photo?v=${version}`
+        : `/api/student/documents/${doc.kind}/view?v=${version}`;
+    const downloadUrl = `/api/student/documents/${doc.kind}/download?v=${version}`;
     docsMap[doc.kind] = {
       id: doc.id,
       kind: doc.kind,
@@ -93,6 +98,8 @@ async function buildStudentProfileResponse(userId: string) {
       mimeType: doc.mimeType,
       sizeBytes: doc.sizeBytes,
       url,
+      downloadUrl,
+      updatedAt: doc.updatedAt,
     };
   }
 
@@ -225,14 +232,12 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
       });
     }
 
+    const version = encodeURIComponent(String(savedDoc.updatedAt.getTime()));
     const url =
       savedDoc.kind === 'PHOTO'
-        ? `/api/auth/me/photo?v=${encodeURIComponent(String(savedDoc.updatedAt.getTime()))}`
-        : await getSignedObjectUrl(
-            savedDoc.storageKey,
-            savedDoc.mimeType,
-            1800,
-          );
+        ? `/api/auth/me/photo?v=${version}`
+        : `/api/student/documents/${savedDoc.kind}/view?v=${version}`;
+    const downloadUrl = `/api/student/documents/${savedDoc.kind}/download?v=${version}`;
 
     return res.status(200).json({
       success: true,
@@ -244,6 +249,8 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
         mimeType: savedDoc.mimeType,
         sizeBytes: savedDoc.sizeBytes,
         url,
+        downloadUrl,
+        updatedAt: savedDoc.updatedAt,
       },
     });
   } catch (err) {
@@ -251,6 +258,78 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to upload file. Please try again.',
+    });
+  }
+});
+
+studentRouter.get('/documents/:kind/:action', async (req, res) => {
+  try {
+    const kindRaw = String(req.params.kind || '').toUpperCase();
+    const action = String(req.params.action || '').toLowerCase();
+    if (
+      (kindRaw !== 'PHOTO' &&
+        kindRaw !== 'ID_FRONT' &&
+        kindRaw !== 'ID_BACK') ||
+      (action !== 'view' && action !== 'download')
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid document request.',
+      });
+    }
+
+    const doc = await prisma.studentDocument.findUnique({
+      where: {
+        userId_kind: {
+          userId: req.authUser!.id,
+          kind: kindRaw,
+        },
+      },
+      include: {
+        user: {
+          select: {
+            fullName: true,
+            studentProfile: { select: { fullName: true, idProofType: true } },
+          },
+        },
+      },
+    });
+
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Document not found.',
+      });
+    }
+
+    const buffer = await readPrivateObjectBuffer(doc.storageKey);
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    if (action === 'download') {
+      const filename = buildDocumentDownloadFilename({
+        studentName: doc.user.studentProfile?.fullName || doc.user.fullName,
+        kind: doc.kind,
+        idProofType:
+          doc.user.studentProfile?.idProofType ?? doc.idProofType ?? null,
+        mimeType: doc.mimeType,
+        originalName: doc.originalName,
+      });
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${filename}"`,
+      );
+    } else {
+      res.setHeader('Content-Disposition', 'inline');
+    }
+
+    return res.send(buffer);
+  } catch (err) {
+    console.error('[Student Document Retrieval] Error:', err);
+    return res.status(404).json({
+      success: false,
+      message: 'Document file is unavailable in storage. Please re-upload.',
     });
   }
 });

@@ -947,11 +947,8 @@ adminRouter.post('/students/:id/documents/:docId/reveal', async (req, res) => {
       },
     });
 
-    const signedUrl = await getSignedObjectUrl(
-      doc.storageKey,
-      doc.mimeType,
-      180,
-    );
+    const version = encodeURIComponent(String(doc.updatedAt.getTime()));
+    const viewUrl = `/api/admin/students/${req.params.id}/documents/${doc.id}/view?v=${version}`;
 
     const downloadFilename = buildDocumentDownloadFilename({
       studentName: doc.user.studentProfile?.fullName || doc.user.fullName,
@@ -964,17 +961,47 @@ adminRouter.post('/students/:id/documents/:docId/reveal', async (req, res) => {
 
     return res.json({
       success: true,
-      url: signedUrl,
+      url: viewUrl,
       mimeType: doc.mimeType,
       originalName: doc.originalName,
       downloadFilename,
-      expiresInSeconds: 180,
     });
   } catch (err) {
     console.error('[Admin Reveal Document] Error:', err);
     return res.status(500).json({
       success: false,
       message: 'Unable to generate secure document link.',
+    });
+  }
+});
+
+adminRouter.get('/students/:id/documents/:docId/view', async (req, res) => {
+  try {
+    const doc = await prisma.studentDocument.findFirst({
+      where: {
+        id: req.params.docId,
+        userId: req.params.id,
+      },
+    });
+
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Document not found.',
+      });
+    }
+
+    const buffer = await readPrivateObjectBuffer(doc.storageKey);
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  } catch (err) {
+    console.error('[Admin View Document] Error:', err);
+    return res.status(404).json({
+      success: false,
+      message: 'Document file unavailable in storage.',
     });
   }
 });

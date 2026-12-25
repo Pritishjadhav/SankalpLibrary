@@ -1,19 +1,17 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeft,
   Download,
   Eye,
-  FileText,
   Loader2,
   Lock,
   Trash2,
   User,
-  X,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { DeleteStudentModal } from '../../components/DeleteStudentModal';
+import { DocumentPreviewModal } from '../../components/DocumentPreviewModal';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
@@ -119,7 +117,6 @@ export default function AdminStudentDetailPage() {
   const navigate = useNavigate();
   const backSearch =
     (location.state as { backSearch?: string } | null)?.backSearch ?? '';
-  const prefersReducedMotion = useReducedMotion();
   const [data, setData] = useState<AdminStudentDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -782,100 +779,25 @@ export default function AdminStudentDetailPage() {
         ) : null}
       </div>
 
-      {/* Secure Light-Theme Document Preview Modal */}
-      <AnimatePresence>
-        {previewModal ? (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="doc-preview-title"
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.16 }}
-              onClick={() => setPreviewModal(null)}
-              className="fixed inset-0 bg-[#29384C]/35 backdrop-blur-[2px]"
-            />
-
-            <motion.div
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 1 }
-                  : { opacity: 0, scale: 0.97, y: 8 }
+      {/* Secure Light-Theme Document Preview Modal (with Zoom & Mobile PDF Fallback) */}
+      <DocumentPreviewModal
+        doc={
+          previewModal
+            ? {
+                title: previewModal.title,
+                url: previewModal.url,
+                mimeType: previewModal.mimeType,
+                downloading: downloadingId === previewModal.docId,
+                onDownload: () =>
+                  void handleDownloadDocument(
+                    previewModal.docId,
+                    previewModal.downloadFilename,
+                  ),
               }
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, scale: 0.97, y: 8 }
-              }
-              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] shadow-[0_24px_60px_rgba(41,56,76,0.2)]"
-            >
-              <div className="flex items-center justify-between gap-3 border-b border-[#E3EAF2] px-5 py-4">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <FileText
-                    className="h-4 w-4 shrink-0 text-[#477BC4]"
-                    aria-hidden="true"
-                  />
-                  <h2
-                    id="doc-preview-title"
-                    className="truncate text-sm font-semibold text-[#29384C] sm:text-base"
-                  >
-                    {previewModal.title}
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={downloadingId === previewModal.docId}
-                    onClick={() =>
-                      handleDownloadDocument(
-                        previewModal.docId,
-                        previewModal.downloadFilename,
-                      )
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#477BC4] px-3 py-1.5 text-xs font-semibold text-[#FFFFFF] hover:bg-[#3666AB] disabled:opacity-60"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Download</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewModal(null)}
-                    aria-label="Close preview"
-                    className="cursor-pointer rounded-lg p-1.5 text-[#64748B] hover:bg-[#F4F8FF] hover:text-[#29384C]"
-                  >
-                    <X className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex-1 overflow-auto bg-[#F4F8FF]/50 p-4 sm:p-6">
-                {previewModal.mimeType === 'application/pdf' ? (
-                  <iframe
-                    title={previewModal.title}
-                    src={previewModal.url}
-                    className="h-[65dvh] w-full rounded-xl border border-[#E3EAF2] bg-[#FFFFFF]"
-                  />
-                ) : (
-                  <div className="flex items-center justify-center">
-                    <img
-                      src={previewModal.url}
-                      alt={previewModal.title}
-                      className="max-h-[68dvh] w-auto rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] object-contain"
-                    />
-                  </div>
-                )}
-              </div>
-            </motion.div>
-          </div>
-        ) : null}
-      </AnimatePresence>
+            : null
+        }
+        onClose={() => setPreviewModal(null)}
+      />
       <DeleteStudentModal
         studentId={deleteModalOpen && id ? id : null}
         onClose={() => setDeleteModalOpen(false)}

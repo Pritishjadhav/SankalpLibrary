@@ -3,7 +3,9 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   Edit3,
+  Eye,
   FileText,
   Loader2,
   Save,
@@ -14,6 +16,10 @@ import {
 import { Controller, useForm } from 'react-hook-form';
 import { CustomSelect } from '../../components/CustomSelect';
 import { DateOfBirthPicker } from '../../components/DateOfBirthPicker';
+import {
+  DocumentPreviewModal,
+  type PreviewDocumentState,
+} from '../../components/DocumentPreviewModal';
 import { UserAvatar } from '../../components/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
@@ -38,6 +44,8 @@ interface UploadedDocInfo {
   mimeType: string;
   sizeBytes: number;
   url: string;
+  downloadUrl?: string;
+  updatedAt?: string;
 }
 
 interface StudentProfileResponse {
@@ -91,6 +99,9 @@ export default function StudentProfilePage() {
   const [isEditing, setIsEditing] = useState(false);
   const [hasSavedProfile, setHasSavedProfile] = useState(false);
   const [serverData, setServerData] = useState<StudentProfileResponse | null>(
+    null,
+  );
+  const [previewDoc, setPreviewDoc] = useState<PreviewDocumentState | null>(
     null,
   );
   const [docs, setDocs] = useState<{
@@ -599,10 +610,32 @@ export default function StudentProfilePage() {
                 </p>
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {docs.idFront ? (
-                    <DocumentPreviewCard label="Front Side" doc={docs.idFront} />
+                    <DocumentPreviewCard
+                      label={`${serverData.profile.idProofType} – Front Side`}
+                      doc={docs.idFront}
+                      onView={() =>
+                        setPreviewDoc({
+                          title: `${serverData.profile!.idProofType} – Front Side`,
+                          url: docs.idFront!.url,
+                          mimeType: docs.idFront!.mimeType,
+                          downloadUrl: docs.idFront!.downloadUrl,
+                        })
+                      }
+                    />
                   ) : null}
                   {docs.idBack ? (
-                    <DocumentPreviewCard label="Back Side" doc={docs.idBack} />
+                    <DocumentPreviewCard
+                      label={`${serverData.profile.idProofType} – Back Side`}
+                      doc={docs.idBack}
+                      onView={() =>
+                        setPreviewDoc({
+                          title: `${serverData.profile!.idProofType} – Back Side`,
+                          url: docs.idBack!.url,
+                          mimeType: docs.idBack!.mimeType,
+                          downloadUrl: docs.idBack!.downloadUrl,
+                        })
+                      }
+                    />
                   ) : null}
                 </div>
               </div>
@@ -1095,6 +1128,15 @@ export default function StudentProfilePage() {
                     progress={uploadProgress.ID_FRONT}
                     onUpload={(file) => handleFileUpload('ID_FRONT', file)}
                     onRemove={() => handleRemoveFile('ID_FRONT')}
+                    onView={() =>
+                      docs.idFront &&
+                      setPreviewDoc({
+                        title: `${idProofType} – Front Side`,
+                        url: docs.idFront.url,
+                        mimeType: docs.idFront.mimeType,
+                        downloadUrl: docs.idFront.downloadUrl,
+                      })
+                    }
                   />
 
                   {requiresBackUpload ? (
@@ -1104,6 +1146,15 @@ export default function StudentProfilePage() {
                       progress={uploadProgress.ID_BACK}
                       onUpload={(file) => handleFileUpload('ID_BACK', file)}
                       onRemove={() => handleRemoveFile('ID_BACK')}
+                      onView={() =>
+                        docs.idBack &&
+                        setPreviewDoc({
+                          title: `${idProofType} – Back Side`,
+                          url: docs.idBack.url,
+                          mimeType: docs.idBack.mimeType,
+                          downloadUrl: docs.idBack.downloadUrl,
+                        })
+                      }
                     />
                   ) : null}
                 </div>
@@ -1393,8 +1444,26 @@ export default function StudentProfilePage() {
           </form>
         )}
       </div>
+
+      <DocumentPreviewModal
+        doc={previewDoc}
+        onClose={() => setPreviewDoc(null)}
+      />
     </DashboardLayout>
   );
+}
+
+function formatUploadDateIst(iso?: string): string {
+  if (!iso) return 'Uploaded';
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(new Date(iso));
 }
 
 function DocumentUploadBox({
@@ -1403,33 +1472,92 @@ function DocumentUploadBox({
   progress,
   onUpload,
   onRemove,
+  onView,
 }: {
   title: string;
   doc: UploadedDocInfo | null;
   progress: number | null;
   onUpload: (file: File | undefined) => void;
   onRemove: () => void;
+  onView: () => void;
 }) {
+  const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
+  const imgBroken = Boolean(doc && imgFailedUrl === doc.url);
+
   return (
     <div className="rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4">
-      <p className="text-xs font-semibold text-[#29384C]">{title}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-[#29384C]">{title}</p>
+        {doc ? (
+          <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[11px] font-semibold text-[#15803D]">
+            <CheckCircle2 className="h-3 w-3" />
+            Document Uploaded Successfully
+          </span>
+        ) : null}
+      </div>
 
       {doc ? (
         <div className="mt-3 space-y-3">
           {doc.mimeType === 'application/pdf' ? (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] p-3 text-xs text-[#29384C]">
+            <button
+              type="button"
+              onClick={onView}
+              className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] p-3 text-left text-xs text-[#29384C] hover:border-[#477BC4]"
+            >
               <FileText className="h-5 w-5 shrink-0 text-[#477BC4]" />
-              <span className="truncate font-medium">{doc.originalName}</span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold">{doc.originalName}</p>
+                <p className="text-[11px] text-[#64748B]">
+                  {formatUploadDateIst(doc.updatedAt)}
+                </p>
+              </div>
+            </button>
+          ) : imgBroken ? (
+            <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#92400E]">
+              Document preview unavailable in storage. Please replace/re-upload
+              your document.
             </div>
           ) : (
-            <img
-              src={doc.url}
-              alt={title}
-              className="h-32 w-full rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] object-contain"
-            />
+            <button
+              type="button"
+              onClick={onView}
+              className="block w-full cursor-pointer overflow-hidden rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] p-1"
+            >
+              <img
+                src={doc.url}
+                alt={title}
+                onError={() => setImgFailedUrl(doc.url)}
+                className="h-36 w-full rounded-lg object-contain"
+              />
+            </button>
           )}
 
+          <div className="text-[11px] text-[#64748B]">
+            <span className="font-medium text-[#29384C]">
+              {doc.originalName}
+            </span>
+            {doc.updatedAt ? ` • ${formatUploadDateIst(doc.updatedAt)}` : ''}
+          </div>
+
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onView}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#29384C] hover:bg-[#F4F8FF]"
+            >
+              <Eye className="h-3.5 w-3.5 text-[#477BC4]" />
+              <span>View Document</span>
+            </button>
+            {doc.downloadUrl ? (
+              <a
+                href={doc.downloadUrl}
+                download
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#29384C] hover:bg-[#F4F8FF]"
+              >
+                <Download className="h-3.5 w-3.5 text-[#477BC4]" />
+                <span>Download Document</span>
+              </a>
+            ) : null}
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#477BC4] hover:bg-[#F4F8FF]">
               <Upload className="h-3.5 w-3.5" />
               <span>Replace Document</span>
@@ -1437,7 +1565,10 @@ function DocumentUploadBox({
                 type="file"
                 accept="image/jpeg,image/jpg,image/png,application/pdf"
                 className="sr-only"
-                onChange={(e) => onUpload(e.target.files?.[0])}
+                onChange={(e) => {
+                  onUpload(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
               />
             </label>
             <button
@@ -1463,7 +1594,10 @@ function DocumentUploadBox({
             type="file"
             accept="image/jpeg,image/jpg,image/png,application/pdf"
             className="sr-only"
-            onChange={(e) => onUpload(e.target.files?.[0])}
+            onChange={(e) => {
+              onUpload(e.target.files?.[0]);
+              e.target.value = '';
+            }}
           />
         </label>
       )}
@@ -1483,30 +1617,78 @@ function DocumentUploadBox({
 function DocumentPreviewCard({
   label,
   doc,
+  onView,
 }: {
   label: string;
   doc: UploadedDocInfo;
+  onView: () => void;
 }) {
+  const [imgFailedUrl, setImgFailedUrl] = useState<string | null>(null);
+  const imgBroken = imgFailedUrl === doc.url;
+
   return (
-    <div className="rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/40 p-3">
-      <p className="text-xs font-semibold text-[#29384C]">{label}</p>
+    <div className="rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/40 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold text-[#29384C]">{label}</p>
+        <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#15803D]">
+          <CheckCircle2 className="h-3 w-3" />
+          Uploaded
+        </span>
+      </div>
+
       {doc.mimeType === 'application/pdf' ? (
-        <a
-          href={doc.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-2 flex items-center gap-2 rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] p-2.5 text-xs font-medium text-[#477BC4] hover:underline"
+        <button
+          type="button"
+          onClick={onView}
+          className="mt-2.5 flex w-full cursor-pointer items-center gap-2 rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] p-2.5 text-left text-xs font-medium text-[#477BC4] hover:border-[#477BC4]"
         >
           <FileText className="h-4 w-4 shrink-0" />
           <span className="truncate">{doc.originalName}</span>
-        </a>
+        </button>
+      ) : imgBroken ? (
+        <div className="mt-2.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[11px] text-[#92400E]">
+          Document preview unavailable. Click Edit Profile to re-upload.
+        </div>
       ) : (
-        <img
-          src={doc.url}
-          alt={label}
-          className="mt-2 h-28 w-full rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] object-contain"
-        />
+        <button
+          type="button"
+          onClick={onView}
+          className="mt-2.5 block w-full cursor-pointer overflow-hidden rounded-lg border border-[#E3EAF2] bg-[#FFFFFF] p-1"
+        >
+          <img
+            src={doc.url}
+            alt={label}
+            onError={() => setImgFailedUrl(doc.url)}
+            className="h-32 w-full rounded object-contain"
+          />
+        </button>
       )}
+
+      <p className="mt-2 truncate text-[11px] text-[#64748B]">
+        {doc.originalName}
+        {doc.updatedAt ? ` • ${formatUploadDateIst(doc.updatedAt)}` : ''}
+      </p>
+
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={onView}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E3EAF2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+        >
+          <Eye className="h-3 w-3" />
+          <span>View Document</span>
+        </button>
+        {doc.downloadUrl ? (
+          <a
+            href={doc.downloadUrl}
+            download
+            className="inline-flex items-center gap-1 rounded-lg border border-[#E3EAF2] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#29384C] hover:bg-[#F4F8FF]"
+          >
+            <Download className="h-3 w-3 text-[#477BC4]" />
+            <span>Download</span>
+          </a>
+        ) : null}
+      </div>
     </div>
   );
 }
