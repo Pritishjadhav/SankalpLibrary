@@ -8,6 +8,7 @@ import {
 import type { ComponentType } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
+import { DashboardFooter } from '../components/DashboardFooter';
 import { LogoutConfirmModal } from '../components/LogoutConfirmModal';
 import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
@@ -282,8 +283,8 @@ export function DashboardLayout({
       </AnimatePresence>
 
       {/* Independent Main Content Area */}
-      <div className="min-h-dvh lg:pl-64">
-        <main className="mx-auto w-full max-w-6xl px-4 pt-5 pb-8 sm:px-6 sm:pt-7 lg:px-8 lg:pt-8">
+      <div className="flex min-h-dvh flex-col lg:pl-64">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-5 pb-8 sm:px-6 sm:pt-7 lg:px-8 lg:pt-8">
           <div className="mb-6 flex items-center justify-between gap-3 pl-12 lg:pl-0">
             <h1 className="text-xl font-bold tracking-tight text-[#29384C] sm:text-2xl">
               {title}
@@ -291,6 +292,7 @@ export function DashboardLayout({
           </div>
           {children}
         </main>
+        <DashboardFooter />
       </div>
 
       <LogoutConfirmModal

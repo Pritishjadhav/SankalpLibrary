@@ -64,6 +64,20 @@ describe('DashboardLayout', () => {
     expect(screen.getByText('SL-2026-0001')).toBeInTheDocument();
     expect(screen.getByText('Student Account')).toBeInTheDocument();
 
+    expect(screen.getByText('DESIGNED & DEVELOPED BY')).toBeInTheDocument();
+    expect(screen.getByText('Mr. Pritish Navanath Jadhav')).toBeInTheDocument();
+    expect(screen.getByText('Full Stack Developer')).toBeInTheDocument();
+    expect(screen.getByText('View Portfolio')).toBeInTheDocument();
+    const portfolioLink = screen.getByRole('link', {
+      name: /Mr\. Pritish Navanath Jadhav/i,
+    });
+    expect(portfolioLink).toHaveAttribute(
+      'href',
+      'https://www.pritishjadhav.in/',
+    );
+    expect(portfolioLink).toHaveAttribute('target', '_blank');
+    expect(portfolioLink).toHaveAttribute('rel', 'noopener noreferrer');
+
     fireEvent.click(screen.getByRole('button', { name: /Logout/i }));
     expect(
       screen.getByText('Are you sure you want to log out?'),
