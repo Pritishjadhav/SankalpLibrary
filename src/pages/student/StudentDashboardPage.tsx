@@ -24,6 +24,7 @@ import {
   pickPrimaryBooking,
   type AllocatedBookingRecord,
 } from '../../components/MyAllocatedSeatCard';
+import { UserAvatar } from '../../components/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { useNotifications } from '../../context/NotificationContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
@@ -127,17 +128,13 @@ export default function StudentDashboardPage() {
         <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6 shadow-[0_10px_30px_rgba(41,56,76,0.04)]">
           <div className="flex flex-col justify-between gap-6 md:flex-row md:items-center">
             <div className="flex items-center gap-4">
-              {user?.photoUrl ? (
-                <img
-                  src={user.photoUrl}
-                  alt={user.fullName}
-                  className="h-16 w-16 rounded-2xl border border-[#E3EAF2] object-cover sm:h-20 sm:w-20"
-                />
-              ) : (
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4] sm:h-20 sm:w-20">
-                  <User className="h-8 w-8" aria-hidden="true" />
-                </div>
-              )}
+              <UserAvatar
+                src={user?.photoUrl}
+                name={user?.fullName}
+                shape="circle"
+                sizeClass="h-16 w-16 sm:h-20 sm:w-20"
+                iconClass="h-8 w-8"
+              />
 
               <div>
                 <p className="text-xs font-semibold text-[#477BC4]">

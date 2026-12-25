@@ -1,5 +1,6 @@
 import argon2 from 'argon2';
 import { Router } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { strongPasswordSchema } from '../../src/schemas/authSchema';
 import { prisma } from '../db/prisma';
@@ -11,11 +12,25 @@ import {
 } from '../middleware/auth';
 import { notifyActiveAdmins } from '../services/notificationService';
 import {
+  deletePrivateObject,
   getSignedObjectUrl,
   readPrivateObjectBuffer,
+  storePrivateObject,
+  validateMagicBytes,
 } from '../services/storageService';
 import { generateRandomToken } from '../utils/crypto';
 import { buildDocumentDownloadFilename } from '../utils/filename';
+
+const adminPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+const ADMIN_PHOTO_MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 
 export const adminRouter = Router();
 
@@ -46,6 +61,102 @@ adminRouter.get('/profile', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Could not load administrator profile.',
+    });
+  }
+});
+
+adminRouter.post(
+  '/profile/photo',
+  adminPhotoUpload.single('file'),
+  async (req, res) => {
+    const file = req.file;
+    if (!file) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please select a profile photograph to upload.',
+      });
+    }
+
+    const ext = ADMIN_PHOTO_MIME_EXT[file.mimetype];
+    if (!ext || !validateMagicBytes(file.buffer, file.mimetype)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Profile photo must be a valid JPG, JPEG, PNG, or WebP image (max 5 MB).',
+      });
+    }
+
+    const userId = req.authUser!.id;
+    try {
+      const existing = await prisma.studentDocument.findUnique({
+        where: { userId_kind: { userId, kind: 'PHOTO' } },
+      });
+
+      const storageKey = await storePrivateObject({
+        userId,
+        kind: 'PHOTO',
+        extension: ext,
+        buffer: file.buffer,
+        mimeType: file.mimetype,
+      });
+
+      const doc = await prisma.studentDocument.upsert({
+        where: { userId_kind: { userId, kind: 'PHOTO' } },
+        update: {
+          storageKey,
+          originalName: file.originalname.slice(0, 180),
+          mimeType: file.mimetype,
+          sizeBytes: file.size,
+        },
+        create: {
+          userId,
+          kind: 'PHOTO',
+          storageKey,
+          originalName: file.originalname.slice(0, 180),
+          mimeType: file.mimetype,
+          sizeBytes: file.size,
+        },
+      });
+
+      if (existing && existing.storageKey !== storageKey) {
+        await deletePrivateObject(existing.storageKey);
+      }
+
+      const photoUrl = `/api/auth/me/photo?v=${encodeURIComponent(String(doc.updatedAt.getTime()))}`;
+      return res.status(200).json({
+        success: true,
+        message: 'Profile photograph updated successfully.',
+        photoUrl,
+      });
+    } catch (err) {
+      console.error('[Admin Photo Upload] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to upload profile photograph.',
+      });
+    }
+  },
+);
+
+adminRouter.delete('/profile/photo', async (req, res) => {
+  const userId = req.authUser!.id;
+  try {
+    const existing = await prisma.studentDocument.findUnique({
+      where: { userId_kind: { userId, kind: 'PHOTO' } },
+    });
+    if (existing) {
+      await prisma.studentDocument.delete({ where: { id: existing.id } });
+      await deletePrivateObject(existing.storageKey);
+    }
+    return res.json({
+      success: true,
+      message: 'Profile photograph removed.',
+    });
+  } catch (err) {
+    console.error('[Admin Photo Delete] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to remove profile photograph.',
     });
   }
 });

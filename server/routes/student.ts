@@ -81,7 +81,10 @@ async function buildStudentProfileResponse(userId: string) {
   > = {};
 
   for (const doc of user.documents) {
-    const url = await getSignedObjectUrl(doc.storageKey, doc.mimeType, 300);
+    const url =
+      doc.kind === 'PHOTO'
+        ? `/api/auth/me/photo?v=${encodeURIComponent(String(doc.updatedAt.getTime()))}`
+        : await getSignedObjectUrl(doc.storageKey, doc.mimeType, 1800);
     docsMap[doc.kind] = {
       id: doc.id,
       kind: doc.kind,
@@ -222,11 +225,14 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
       });
     }
 
-    const url = await getSignedObjectUrl(
-      savedDoc.storageKey,
-      savedDoc.mimeType,
-      300,
-    );
+    const url =
+      savedDoc.kind === 'PHOTO'
+        ? `/api/auth/me/photo?v=${encodeURIComponent(String(savedDoc.updatedAt.getTime()))}`
+        : await getSignedObjectUrl(
+            savedDoc.storageKey,
+            savedDoc.mimeType,
+            1800,
+          );
 
     return res.status(200).json({
       success: true,

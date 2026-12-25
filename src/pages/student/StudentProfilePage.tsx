@@ -10,11 +10,11 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
-  User,
 } from 'lucide-react';
 import { Controller, useForm } from 'react-hook-form';
 import { CustomSelect } from '../../components/CustomSelect';
 import { DateOfBirthPicker } from '../../components/DateOfBirthPicker';
+import { UserAvatar } from '../../components/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import {
@@ -424,17 +424,13 @@ export default function StudentProfilePage() {
           <div className="space-y-6">
             <div className="flex flex-col justify-between gap-4 rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6 sm:flex-row sm:items-center">
               <div className="flex items-center gap-4">
-                {docs.photo ? (
-                  <img
-                    src={docs.photo.url}
-                    alt={serverData.profile.fullName}
-                    className="h-20 w-20 rounded-2xl border border-[#E3EAF2] object-cover"
-                  />
-                ) : (
-                  <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4]">
-                    <User className="h-9 w-9" />
-                  </div>
-                )}
+                <UserAvatar
+                  src={docs.photo?.url}
+                  name={serverData.profile.fullName}
+                  shape="circle"
+                  sizeClass="h-20 w-20"
+                  iconClass="h-9 w-9"
+                />
                 <div>
                   <span className="inline-block rounded-lg bg-[#ECFDF5] px-2.5 py-0.5 text-xs font-semibold text-[#059669]">
                     {serverData.profile.completionPercentage}% Complete
@@ -639,17 +635,13 @@ export default function StudentProfilePage() {
               </p>
 
               <div className="mt-4 flex flex-col items-start gap-5 sm:flex-row sm:items-center">
-                {docs.photo ? (
-                  <img
-                    src={docs.photo.url}
-                    alt="Profile preview"
-                    className="h-24 w-24 rounded-2xl border border-[#E3EAF2] object-cover"
-                  />
-                ) : (
-                  <div className="flex h-24 w-24 items-center justify-center rounded-2xl border border-dashed border-[#CBD5E1] bg-[#F4F8FF] text-[#477BC4]">
-                    <User className="h-9 w-9" aria-hidden="true" />
-                  </div>
-                )}
+                <UserAvatar
+                  src={docs.photo?.url}
+                  name={serverData?.profile?.fullName || serverData?.user.fullName}
+                  shape="circle"
+                  sizeClass="h-24 w-24"
+                  iconClass="h-9 w-9"
+                />
 
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2.5">

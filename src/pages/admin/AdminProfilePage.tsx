@@ -6,8 +6,11 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
-  ShieldCheck,
+  Trash2,
+  Upload,
 } from 'lucide-react';
+import { UserAvatar } from '../../components/UserAvatar';
+import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
@@ -25,14 +28,82 @@ interface AdminProfileResponse {
 }
 
 export default function AdminProfilePage() {
+  const { user: authUser, refreshUser } = useAuth();
   const [data, setData] = useState<AdminProfileResponse | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPasswords, setShowPasswords] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoMsg, setPhotoMsg] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const handlePhotoUpload = async (file?: File) => {
+    if (!file || photoBusy) return;
+    if (
+      !['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
+        file.type,
+      )
+    ) {
+      setErrorMsg('Profile photo must be JPG, JPEG, PNG, or WebP.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMsg('Profile photo must be under 5 MB.');
+      return;
+    }
+
+    setPhotoBusy(true);
+    setErrorMsg('');
+    setPhotoMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/admin/profile/photo', {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        success: boolean;
+        message?: string;
+      };
+      if (!res.ok || !json.success) {
+        throw new Error(json.message || 'Upload failed.');
+      }
+      await refreshUser();
+      setPhotoMsg(json.message || 'Profile photograph updated.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to upload photograph.',
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handlePhotoRemove = async () => {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    setErrorMsg('');
+    setPhotoMsg('');
+    try {
+      const res = await apiFetch<{ success: boolean; message: string }>(
+        '/api/admin/profile/photo',
+        { method: 'DELETE' },
+      );
+      await refreshUser();
+      setPhotoMsg(res.message);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to remove photograph.',
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   useEffect(() => {
     apiFetch<AdminProfileResponse>('/api/admin/profile')
@@ -78,19 +149,64 @@ export default function AdminProfilePage() {
     <DashboardLayout title="Admin Profile" navItems={ADMIN_NAV_ITEMS}>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
-          <div className="flex items-center gap-3">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E4EDFA] text-[#477BC4]">
-              <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-            </span>
-            <div>
-              <h2 className="text-lg font-bold text-[#29384C]">
-                {data?.admin.fullName || 'Administrator'}
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                {data?.admin.email || '—'}
-              </p>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <UserAvatar
+                src={authUser?.photoUrl}
+                name={data?.admin.fullName || authUser?.fullName}
+                isAdmin
+                shape="circle"
+                sizeClass="h-14 w-14"
+                iconClass="h-6 w-6"
+              />
+              <div>
+                <h2 className="text-lg font-bold text-[#29384C]">
+                  {data?.admin.fullName || 'Administrator'}
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  {data?.admin.email || '—'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#477BC4] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#3666AB]">
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {authUser?.photoUrl ? 'Change Photo' : 'Upload Photo'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/jpg,image/png,image/webp"
+                  className="sr-only"
+                  disabled={photoBusy}
+                  onChange={(e) => {
+                    void handlePhotoUpload(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+
+              {authUser?.photoUrl ? (
+                <button
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => void handlePhotoRemove()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-3 py-2 text-xs font-semibold text-[#DC2626] hover:bg-[#FEE2E2] disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Remove</span>
+                </button>
+              ) : null}
             </div>
           </div>
+
+          {photoMsg ? (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-3 py-2 text-xs font-medium text-[#15803D]">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{photoMsg}</span>
+            </div>
+          ) : null}
 
           <dl className="mt-6 space-y-3 border-t border-[#E3EAF2] pt-5 text-sm">
             <div className="flex justify-between">

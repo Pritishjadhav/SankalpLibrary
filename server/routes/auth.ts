@@ -19,7 +19,7 @@ import {
   createNotification,
   notifyActiveAdmins,
 } from '../services/notificationService';
-import { getSignedObjectUrl } from '../services/storageService';
+import { readPrivateObjectBuffer } from '../services/storageService';
 import { generateRandomToken, hashToken } from '../utils/crypto';
 
 export const authRouter = Router();
@@ -275,6 +275,7 @@ authRouter.get('/me', requireAuth, async (req, res) => {
           select: {
             storageKey: true,
             mimeType: true,
+            updatedAt: true,
           },
         },
       },
@@ -289,7 +290,7 @@ authRouter.get('/me', requireAuth, async (req, res) => {
 
     const photoDoc = user.documents[0];
     const photoUrl = photoDoc
-      ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+      ? `/api/auth/me/photo?v=${encodeURIComponent(String(photoDoc.updatedAt.getTime()))}`
       : null;
 
     return res.json({
@@ -312,6 +313,33 @@ authRouter.get('/me', requireAuth, async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Could not load account information.',
+    });
+  }
+});
+
+authRouter.get('/me/photo', requireAuth, async (req, res) => {
+  try {
+    const doc = await prisma.studentDocument.findFirst({
+      where: { userId: req.authUser!.id, kind: 'PHOTO' },
+      select: { storageKey: true, mimeType: true },
+    });
+
+    if (!doc) {
+      return res.status(404).json({
+        success: false,
+        message: 'Profile photograph not found.',
+      });
+    }
+
+    const buffer = await readPrivateObjectBuffer(doc.storageKey);
+    res.setHeader('Content-Type', doc.mimeType);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  } catch {
+    return res.status(404).json({
+      success: false,
+      message: 'Profile photograph unavailable.',
     });
   }
 });

@@ -3,14 +3,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   LogOut,
   Menu,
-  ShieldCheck,
-  User,
   X,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { BrandLogo } from '../components/BrandLogo';
 import { LogoutConfirmModal } from '../components/LogoutConfirmModal';
+import { UserAvatar } from '../components/UserAvatar';
 import { useAuth } from '../context/AuthContext';
 import { useNotifications } from '../context/NotificationContext';
 import { apiFetch } from '../services/apiClient';
@@ -171,21 +170,14 @@ export function DashboardLayout({
       <div className="shrink-0 border-t border-[#E3EAF2] bg-[#FFFFFF] px-3 pt-3.5 pb-4">
         {/* Logged-in Account Information */}
         <div className="flex items-center gap-3 rounded-xl border border-[#E3EAF2]/80 bg-[#F4F8FF]/55 px-3 py-2.5 transition-colors hover:bg-[#F4F8FF]">
-          {user?.photoUrl ? (
-            <img
-              src={user.photoUrl}
-              alt={user.fullName}
-              className="h-10 w-10 shrink-0 rounded-full border border-[#E3EAF2] object-cover"
-            />
-          ) : (
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E3EAF2] bg-[#FFFFFF] text-[#477BC4]">
-              {isAdmin ? (
-                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-              ) : (
-                <User className="h-5 w-5" aria-hidden="true" />
-              )}
-            </span>
-          )}
+          <UserAvatar
+            src={user?.photoUrl}
+            name={user?.fullName}
+            isAdmin={isAdmin}
+            shape="circle"
+            sizeClass="h-10 w-10"
+            className="bg-[#FFFFFF]"
+          />
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#29384C]">
