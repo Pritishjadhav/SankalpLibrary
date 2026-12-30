@@ -36,6 +36,7 @@
   },
   "vars": {
     "NODE_ENV": "production",
-    "ENQUIRY_RECIPIENT_EMAIL": "sankalpabhyasika25@gmail.com"
+    "ENQUIRY_RECIPIENT_EMAIL": "sankalpabhyasika25@gmail.com",
+    "SMTP_FROM": "Sankalp Abhyasika <onboarding@resend.dev>"
   }
 }

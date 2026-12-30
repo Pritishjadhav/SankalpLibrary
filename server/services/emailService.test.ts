@@ -50,4 +50,55 @@ describe('sendEnquiryEmail', () => {
       'This enquiry was submitted through the official Sankalp Abhyasika website.',
     );
   });
+
+  it('uses Resend API when RESEND_API_KEY is configured for enquiry and password reset emails', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => '{"id":"re_test_123"}',
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    process.env.RESEND_API_KEY = 're_test_dummy_key';
+    process.env.SMTP_FROM = 'Sankalp Abhyasika <onboarding@resend.dev>';
+
+    try {
+      const { sendEnquiryEmail, sendPasswordResetEmail } = await import(
+        './emailService'
+      );
+
+      await sendEnquiryEmail({
+        enquiryId: 'ENQ-RESEND1',
+        fullName: 'Riya Sharma',
+        email: 'riya@example.com',
+        mobile: '+91 9876543210',
+        service: 'Hall 3 – Girls Study Hall',
+      });
+
+      await sendPasswordResetEmail({
+        toEmail: 'riya@example.com',
+        fullName: 'Riya Sharma',
+        resetUrl: 'https://sankalpabhyasika.in/reset-password?token=abc',
+      });
+
+      expect(createTransportMock).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      const [firstUrl, firstInit] = fetchMock.mock.calls[0];
+      expect(firstUrl).toBe('https://api.resend.com/emails');
+      const firstBody = JSON.parse(firstInit.body as string);
+      expect(firstBody.from).toBe('Sankalp Abhyasika <onboarding@resend.dev>');
+      expect(firstBody.to).toEqual(['sankalpabhyasika25@gmail.com']);
+      expect(firstBody.reply_to).toBe('riya@example.com');
+
+      const [, secondInit] = fetchMock.mock.calls[1];
+      const secondBody = JSON.parse(secondInit.body as string);
+      expect(secondBody.to).toEqual(['riya@example.com']);
+      expect(secondBody.subject).toBe(
+        'Password Reset Request | Sankalp Abhyasika',
+      );
+    } finally {
+      delete process.env.RESEND_API_KEY;
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -42,6 +42,7 @@ function getSmtpConfig() {
 function getEmailSenderAndRecipient() {
   const from =
     process.env.SMTP_FROM?.trim() ||
+    process.env.RESEND_FROM_EMAIL?.trim() ||
     process.env.EMAIL_FROM?.trim() ||
     process.env.SMTP_USER?.trim() ||
     'Sankalp Abhyasika <onboarding@resend.dev>';
