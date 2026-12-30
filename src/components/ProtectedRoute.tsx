@@ -1,4 +1,4 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 interface ProtectedRouteProps {
@@ -7,6 +7,7 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({ role }: ProtectedRouteProps) {
   const { user, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -38,6 +39,14 @@ export function ProtectedRoute({ role }: ProtectedRouteProps) {
         replace
       />
     );
+  }
+
+  if (
+    user.role === 'ADMIN' &&
+    user.mustChangePassword &&
+    location.pathname !== '/admin/profile'
+  ) {
+    return <Navigate to="/admin/profile" replace />;
   }
 
   return <Outlet />;

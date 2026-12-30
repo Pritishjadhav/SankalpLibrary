@@ -91,7 +91,7 @@ function run() {
 
   // Primary Admin & Permissions (INSERT OR IGNORE so repeated seeding never overwrites existing admin credentials)
   stmts.push(`INSERT OR IGNORE INTO "User" ("id","fullName","email","passwordHash","role","isPrimaryAdmin","isActive","mustChangePassword","createdAt","updatedAt")
-VALUES ('admin-primary',${sqlStr(adminName)},${sqlStr(adminEmail)},${sqlStr(passwordHash)},'ADMIN',1,1,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);`);
+VALUES ('admin-primary',${sqlStr(adminName)},${sqlStr(adminEmail)},${sqlStr(passwordHash)},'ADMIN',1,1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);`);
 
   stmts.push(`INSERT OR IGNORE INTO "AdminPermission" ("id","userId","manageHalls","manageSeats","manageBookings","managePlans","verifyPayments","configureQr","applyDiscounts","processRefunds","viewReports","accessDocuments","manageAdmins","createdAt","updatedAt")
 VALUES ('perm-admin-primary',(SELECT "id" FROM "User" WHERE "email"=${sqlStr(adminEmail)}),1,1,1,1,1,1,1,1,1,1,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);`);

@@ -36,6 +36,22 @@ export const adminRouter = Router();
 
 adminRouter.use(requireAuth, requireRole('ADMIN'), requireSameOrigin);
 
+adminRouter.use((req, res, next) => {
+  if (
+    req.authUser?.mustChangePassword &&
+    req.path !== '/profile' &&
+    req.path !== '/change-password'
+  ) {
+    return res.status(403).json({
+      success: false,
+      code: 'MUST_CHANGE_PASSWORD',
+      message:
+        'You must change your initial password before accessing the Admin Dashboard.',
+    });
+  }
+  return next();
+});
+
 adminRouter.get('/profile', async (req, res) => {
   try {
     const user = await prisma.user.findUnique({

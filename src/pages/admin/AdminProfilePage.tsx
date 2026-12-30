@@ -134,6 +134,7 @@ export default function AdminProfilePage() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      await refreshUser();
     } catch (err) {
       setErrorMsg(
         err instanceof Error
@@ -147,6 +148,21 @@ export default function AdminProfilePage() {
 
   return (
     <DashboardLayout title="Admin Profile" navItems={ADMIN_NAV_ITEMS}>
+      {authUser?.mustChangePassword && (
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-[#FDBA74] bg-[#FFF7ED] p-4 text-sm text-[#9A3412]">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#C2410C]" />
+          <div>
+            <p className="font-semibold text-[#9A3412]">
+              Password Change Required
+            </p>
+            <p className="mt-0.5 text-xs text-[#9A3412]/90">
+              You are currently using the initial administrator password. Please
+              set a new strong password below before accessing the rest of the
+              Admin Dashboard.
+            </p>
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
           <div className="flex flex-wrap items-center justify-between gap-4">
