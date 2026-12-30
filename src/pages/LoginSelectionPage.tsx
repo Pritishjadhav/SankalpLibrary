@@ -48,14 +48,14 @@ export default function LoginSelectionPage() {
         <Link
           to="/"
           className="mb-5 inline-flex rounded-xl focus-visible:outline-2 focus-visible:outline-[#477BC4]"
-          aria-label="Sankalp Library Home"
+          aria-label="Sankalp Abhyasika Home"
         >
           <BrandLogo showLocation />
         </Link>
 
         <div className="text-center">
           <h1 className="text-2xl font-bold tracking-tight text-[#29384C] sm:text-3xl">
-            Welcome to Sankalp Library
+            Welcome to Sankalp Abhyasika
           </h1>
           <p className="mt-2 text-sm text-[#64748B] sm:text-base">
             Select your login portal to continue.

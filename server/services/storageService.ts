@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,6 +10,25 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { signFileToken } from '../utils/crypto';
+
+export interface WorkerR2Bucket {
+  put(
+    key: string,
+    value: ArrayBuffer | ArrayBufferView | string,
+    options?: { httpMetadata?: { contentType?: string } },
+  ): Promise<unknown>;
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  delete(key: string): Promise<void>;
+}
+
+const workerR2Storage = new AsyncLocalStorage<WorkerR2Bucket>();
+
+export function runWithWorkerR2<T>(
+  bucket: WorkerR2Bucket,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return workerR2Storage.run(bucket, fn);
+}
 
 const LOCAL_STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
 
@@ -97,6 +117,14 @@ export async function storePrivateObject(params: {
         : `students/${params.userId}`;
   const storageKey = `${folder}/${params.kind.toLowerCase()}-${randomId}.${params.extension}`;
 
+  const r2 = workerR2Storage.getStore();
+  if (r2) {
+    await r2.put(storageKey, params.buffer, {
+      httpMetadata: { contentType: params.mimeType },
+    });
+    return storageKey;
+  }
+
   const s3 = createS3Client();
   if (s3) {
     await s3.client.send(
@@ -123,6 +151,12 @@ export async function getSignedObjectUrl(
   mimeType: string,
   ttlSeconds = 300,
 ): Promise<string> {
+  const r2 = workerR2Storage.getStore();
+  if (r2) {
+    const token = signFileToken({ storageKey, mimeType }, ttlSeconds);
+    return `/api/files/${token}`;
+  }
+
   const s3 = createS3Client();
   if (s3) {
     const command = new GetObjectCommand({
@@ -150,6 +184,15 @@ export async function readLocalPrivateObject(
 export async function readPrivateObjectBuffer(
   storageKey: string,
 ): Promise<Buffer> {
+  const r2 = workerR2Storage.getStore();
+  if (r2) {
+    const obj = await r2.get(storageKey);
+    if (!obj) {
+      throw new Error('Object not found in R2 storage.');
+    }
+    return Buffer.from(await obj.arrayBuffer());
+  }
+
   const s3 = createS3Client();
   if (s3) {
     const response = await s3.client.send(
@@ -169,6 +212,12 @@ export async function readPrivateObjectBuffer(
 }
 
 export async function deletePrivateObject(storageKey: string): Promise<void> {
+  const r2 = workerR2Storage.getStore();
+  if (r2) {
+    await r2.delete(storageKey);
+    return;
+  }
+
   const s3 = createS3Client();
   if (s3) {
     await s3.client.send(

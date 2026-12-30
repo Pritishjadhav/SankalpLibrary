@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
-import PDFDocument from 'pdfkit';
+import { PDFDocument } from '../utils/pdfkit';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import {
@@ -925,8 +925,9 @@ adminOpsRouter.post('/halls', async (req: Request, res: Response) => {
           hallId: created.id,
           rows: d.rows,
           columns: d.columns,
-          aisleAfterCols:
+          aisleAfterCols: JSON.stringify(
             d.columns >= 6 ? [Math.floor(d.columns / 2)] : [],
+          ),
           entranceLabel: 'Main Entrance',
         },
       });
@@ -1157,7 +1158,9 @@ adminOpsRouter.put('/halls/:id', async (req: Request, res: Response) => {
           data: {
             rows,
             columns,
-            ...(d.aisleAfterCols ? { aisleAfterCols: d.aisleAfterCols } : {}),
+            ...(d.aisleAfterCols
+              ? { aisleAfterCols: JSON.stringify(d.aisleAfterCols) }
+              : {}),
             ...(d.entranceLabel ? { entranceLabel: d.entranceLabel } : {}),
           },
         });
@@ -1465,7 +1468,14 @@ adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
         code: hall.code,
         name: hall.name,
         totalCapacity: hall.totalCapacity,
-        layout: hall.seatLayout ?? null,
+        layout: hall.seatLayout
+          ? {
+              ...hall.seatLayout,
+              aisleAfterCols: JSON.parse(
+                hall.seatLayout.aisleAfterCols || '[]',
+              ) as number[],
+            }
+          : null,
         timeSlots: hall.hallTimeSlots.map((h) => h.timeSlot),
       },
       seats,
@@ -2218,14 +2228,14 @@ adminOpsRouter.get('/bookings', async (req: Request, res: Response) => {
         ...(search
           ? {
               OR: [
-                { bookingCode: { contains: search, mode: 'insensitive' } },
-                { student: { fullName: { contains: search, mode: 'insensitive' } } },
+                { bookingCode: { contains: search } },
+                { student: { fullName: { contains: search } } },
                 {
                   student: {
-                    studentRegId: { contains: search, mode: 'insensitive' },
+                    studentRegId: { contains: search },
                   },
                 },
-                { seat: { seatNumber: { contains: search, mode: 'insensitive' } } },
+                { seat: { seatNumber: { contains: search } } },
               ],
             }
           : {}),
@@ -2557,12 +2567,12 @@ adminOpsRouter.get('/payment-approvals', async (req: Request, res: Response) => 
         ...(search
           ? {
               OR: [
-                { transactionRef: { contains: search, mode: 'insensitive' } },
-                { cashReceiptNo: { contains: search, mode: 'insensitive' } },
-                { receiptNumber: { contains: search, mode: 'insensitive' } },
-                { booking: { bookingCode: { contains: search, mode: 'insensitive' } } },
-                { user: { fullName: { contains: search, mode: 'insensitive' } } },
-                { user: { studentRegId: { contains: search, mode: 'insensitive' } } },
+                { transactionRef: { contains: search } },
+                { cashReceiptNo: { contains: search } },
+                { receiptNumber: { contains: search } },
+                { booking: { bookingCode: { contains: search } } },
+                { user: { fullName: { contains: search } } },
+                { user: { studentRegId: { contains: search } } },
               ],
             }
           : {}),
@@ -3755,16 +3765,16 @@ adminOpsRouter.get(
 
       if (search) {
         where.OR = [
-          { requestCode: { contains: search, mode: 'insensitive' } },
-          { reason: { contains: search, mode: 'insensitive' } },
-          { student: { fullName: { contains: search, mode: 'insensitive' } } },
+          { requestCode: { contains: search } },
+          { reason: { contains: search } },
+          { student: { fullName: { contains: search } } },
           {
             student: {
-              studentRegId: { contains: search, mode: 'insensitive' },
+              studentRegId: { contains: search },
             },
           },
-          { booking: { bookingCode: { contains: search, mode: 'insensitive' } } },
-          { seat: { seatNumber: { contains: search, mode: 'insensitive' } } },
+          { booking: { bookingCode: { contains: search } } },
+          { seat: { seatNumber: { contains: search } } },
         ];
       }
 

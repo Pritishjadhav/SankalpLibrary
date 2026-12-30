@@ -90,7 +90,7 @@ export default function StudentLoginPage() {
               Student Sign In
             </h1>
             <p className="mt-1.5 text-sm text-[#64748B]">
-              Access your Sankalp Library student dashboard
+              Access your Sankalp Abhyasika student dashboard
             </p>
           </div>
 

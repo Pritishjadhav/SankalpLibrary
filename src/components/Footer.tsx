@@ -44,7 +44,7 @@ export function Footer() {
                   handleSectionNavigation('home');
                 }
               }}
-              aria-label="Sankalp Library Home"
+              aria-label="Sankalp Abhyasika Home"
             >
               <BrandLogo showLocation variant="footer" />
             </Link>
@@ -178,7 +178,10 @@ export function Footer() {
                 </a>
               </p>
               <address className="pt-1 text-xs leading-relaxed not-italic text-[#64748B]">
-                {LIBRARY_CONFIG.contact.fullAddress}
+                <span className="block font-semibold text-[#29384C]">
+                  {LIBRARY_CONFIG.contact.addressHeading}
+                </span>
+                <span>{LIBRARY_CONFIG.contact.addressBody}</span>
               </address>
             </div>
           </div>

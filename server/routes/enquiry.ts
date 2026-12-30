@@ -1,19 +1,17 @@
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import {
   enquirySchema,
   normalizeIndianMobile,
 } from '../../src/schemas/enquirySchema';
 import { sendEnquiryEmail } from '../services/emailService';
+import { createRateLimiter } from '../utils/rateLimiter';
 import { stripControlChars } from '../utils/sanitize';
 
 export const enquiryRouter = Router();
 
-const enquiryRateLimiter = rateLimit({
+const enquiryRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   limit: 6,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
   message: {
     success: false,
     message:
@@ -70,8 +68,25 @@ enquiryRouter.post('/', enquiryRateLimiter, async (req, res) => {
     });
   }
 
+  const now = new Date();
+  const enquiryId = `ENQ-${Date.now().toString(36).toUpperCase()}`;
+  const submittedDateIst = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  }).format(now);
+  const submittedTimeIst = `${new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+  }).format(now)} IST`;
+
   try {
     await sendEnquiryEmail({
+      enquiryId,
       fullName: stripControlChars(data.fullName),
       email: stripControlChars(data.email),
       mobile: normalizedMobile,
@@ -80,14 +95,18 @@ enquiryRouter.post('/', enquiryRateLimiter, async (req, res) => {
         ? stripControlChars(data.otherService)
         : undefined,
       message: data.message ? stripControlChars(data.message) : undefined,
+      submittedDateIst,
+      submittedTimeIst,
     });
 
     return res.status(200).json({
       success: true,
+      enquiryId,
       message:
-        'Thank you for your enquiry. Our team at Sankalp Library will contact you shortly.',
+        'Thank you! Your enquiry has been submitted successfully. Our team will contact you shortly.',
     });
   } catch (error) {
+    recentSubmissions.delete(dedupeKey);
     console.error('[Enquiry API] Email delivery error:', error);
     return res.status(503).json({
       success: false,

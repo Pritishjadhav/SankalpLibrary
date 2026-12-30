@@ -45,7 +45,7 @@ export function HomePage() {
 
       {/* Compact Branded Signature Band Above Footer */}
       <section
-        aria-label="Sankalp Library Brand Signature"
+        aria-label="Sankalp Abhyasika Brand Signature"
         className="bg-gradient-to-b from-[#FFFFFF] to-[#F4F8FF] py-10 sm:py-12"
       >
         <div className="mx-auto flex max-w-[1280px] flex-col items-center px-4 text-center sm:px-6 lg:px-8">

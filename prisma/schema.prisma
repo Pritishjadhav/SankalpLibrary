@@ -1,9 +1,10 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -307,7 +308,7 @@ model SeatLayout {
   hall           Hall     @relation(fields: [hallId], references: [id], onDelete: Cascade)
   rows           Int
   columns        Int
-  aisleAfterCols Int[]    @default([])
+  aisleAfterCols String   @default("[]")
   entranceLabel  String   @default("Main Entrance")
   updatedAt      DateTime @updatedAt
 }

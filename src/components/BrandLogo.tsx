@@ -34,7 +34,7 @@ export function BrandLogo({
 
       <span className="flex flex-col text-left">
         <span
-          className="text-[1.0625rem] font-bold tracking-tight text-[#29384C] leading-none sm:text-[1.15rem]"
+          className="text-[1rem] font-bold tracking-tight whitespace-nowrap text-[#29384C] leading-none sm:text-[1.15rem]"
           style={{ fontFamily: 'var(--font-display)' }}
         >
           {LIBRARY_CONFIG.brand.name}

@@ -6,6 +6,8 @@ node_modules/
 .env
 .env.*
 !.env.example
+.dev.vars
+.dev.vars.*
 *.local
 
 # Build output
@@ -14,6 +16,8 @@ dist-ssr/
 build/
 .next/
 .vite/
+.wrangler/
+.wrangler-dist/
 coverage/
 
 # Private student documents
@@ -21,10 +25,11 @@ storage/
 uploads/
 private/
 
-# Database backups
+# Database backups & local SQLite
 *.sql.gz
 *.dump
 *.backup
+prisma/dev.db*
 
 # Logs and temporary files
 logs/

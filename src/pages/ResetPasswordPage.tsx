@@ -78,7 +78,7 @@ export default function ResetPasswordPage() {
               Set New Password
             </h1>
             <p className="mt-1.5 text-sm text-[#64748B]">
-              Choose a strong new password for your Sankalp Library account.
+              Choose a strong new password for your Sankalp Abhyasika account.
             </p>
           </div>
 

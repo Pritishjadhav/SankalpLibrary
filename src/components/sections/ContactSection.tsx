@@ -34,8 +34,8 @@ export function ContactSection() {
               <span className="text-[#477BC4]">Rajgurunagar</span>
             </h2>
             <p className="mt-2.5 text-base text-[#64748B]">
-              {LIBRARY_CONFIG.brand.name} is conveniently located on Wada Road,
-              opposite K.T.E.S. School.
+              {LIBRARY_CONFIG.brand.name} is conveniently located at Vision
+              Academy, Wada Road, opposite K.T.E.S. School, Rajgurunagar.
             </p>
 
             <div className="mt-6 space-y-4">
@@ -102,7 +102,10 @@ export function ContactSection() {
                 <div>
                   <p className="text-xs font-medium text-[#64748B]">Address</p>
                   <address className="mt-0.5 text-sm leading-relaxed not-italic text-[#29384C]">
-                    {LIBRARY_CONFIG.contact.fullAddress}
+                    <span className="block font-semibold text-[#29384C]">
+                      {LIBRARY_CONFIG.contact.addressHeading}
+                    </span>
+                    <span>{LIBRARY_CONFIG.contact.addressBody}</span>
                   </address>
                 </div>
               </div>
@@ -161,7 +164,7 @@ export function ContactSection() {
           <RevealSection delay={0.06} className="lg:col-span-7">
             <div className="overflow-hidden rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-1.5 shadow-[0_16px_40px_rgba(41,56,76,0.08)]">
               <iframe
-                title="Sankalp Library Location on Google Maps"
+                title="Sankalp Abhyasika Location on Google Maps"
                 src={LIBRARY_CONFIG.location.embedUrl}
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"

@@ -5,9 +5,9 @@ import docHallGirlsImg from '../assets/images/doc-hall-girls.jpg';
 import docHeroImg from '../assets/images/doc-hero.jpg';
 
 export const LOGO_CONFIG = {
-  src: '/images/sankalp-logo-optimized.png',
-  sourceSrc: '/images/Sankalp Library Emblem.png',
-  alt: 'Sankalp Library Emblem',
+  src: '/images/sankalp-logo-optimized.png?v=2',
+  sourceSrc: '/sankalp.png',
+  alt: 'Sankalp Abhyasika Logo',
 } as const;
 
 export interface LibraryImageAsset {
@@ -24,7 +24,7 @@ export const LIBRARY_IMAGES: {
 } = {
   hero: {
     src: docHeroImg,
-    alt: 'Bright study room at Sankalp Library with individual wooden study desks and natural daylight',
+    alt: 'Bright study room at Sankalp Abhyasika with individual wooden study desks and natural daylight',
     caption: 'Illustrative image.',
     isIllustrative: true,
   },

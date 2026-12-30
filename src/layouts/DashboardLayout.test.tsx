@@ -18,26 +18,31 @@ vi.mock('../context/NotificationContext', () => ({
   }),
 }));
 
+const mockUseAuth = vi.fn();
+
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({
-    user: {
-      id: 'stu-1',
-      studentRegId: 'SL-2026-0001',
-      fullName: 'Riya Deshmukh',
-      email: 'riya@example.com',
-      role: 'STUDENT',
-      createdAt: new Date().toISOString(),
-      photoUrl: null,
-      profileSummary: null,
-    },
-    loading: false,
-    refreshUser: vi.fn(),
-    logout: vi.fn(),
-  }),
+  useAuth: () => mockUseAuth(),
 }));
+
+const defaultStudentAuth = {
+  user: {
+    id: 'stu-1',
+    studentRegId: 'SL-2026-0001',
+    fullName: 'Riya Deshmukh',
+    email: 'riya@example.com',
+    role: 'STUDENT',
+    createdAt: new Date().toISOString(),
+    photoUrl: null,
+    profileSummary: null,
+  },
+  loading: false,
+  refreshUser: vi.fn(),
+  logout: vi.fn(),
+};
 
 describe('DashboardLayout', () => {
   it('renders fixed sidebar without top navbar or Public Site button, and shows account info above Logout', () => {
+    mockUseAuth.mockReturnValue(defaultStudentAuth);
     render(
       <MemoryRouter>
         <DashboardLayout
@@ -82,5 +87,91 @@ describe('DashboardLayout', () => {
     expect(
       screen.getByText('Are you sure you want to log out?'),
     ).toBeInTheDocument();
+  });
+
+  it('displays Sankalp Abhyasika, Primary Administrator, and SA initials for Primary Admin', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'adm-1',
+        fullName: 'Pritish Jadhav',
+        email: 'pritishjadhav2006@gmail.com',
+        role: 'ADMIN',
+        isPrimaryAdmin: true,
+        createdAt: new Date().toISOString(),
+        photoUrl: null,
+      },
+      loading: false,
+      refreshUser: vi.fn(),
+      logout: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardLayout
+          title="Admin Dashboard"
+          navItems={[
+            {
+              to: '/admin/dashboard',
+              label: 'Dashboard',
+              icon: LayoutDashboard,
+            },
+          ]}
+        >
+          <div>Admin Content</div>
+        </DashboardLayout>
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getAllByText('Sankalp Abhyasika').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Primary Administrator')).toBeInTheDocument();
+    expect(screen.getByText('SA')).toBeInTheDocument();
+    expect(screen.queryByText('Pritish Jadhav')).not.toBeInTheDocument();
+  });
+
+  it('displays only Sankalp Abhyasika and SA initials without subtitle for additional Admin', () => {
+    mockUseAuth.mockReturnValue({
+      user: {
+        id: 'adm-2',
+        fullName: 'Additional Admin',
+        email: 'admin2@example.com',
+        role: 'ADMIN',
+        isPrimaryAdmin: false,
+        createdAt: new Date().toISOString(),
+        photoUrl: null,
+      },
+      loading: false,
+      refreshUser: vi.fn(),
+      logout: vi.fn(),
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardLayout
+          title="Admin Dashboard"
+          navItems={[
+            {
+              to: '/admin/dashboard',
+              label: 'Dashboard',
+              icon: LayoutDashboard,
+            },
+          ]}
+        >
+          <div>Admin Content</div>
+        </DashboardLayout>
+      </MemoryRouter>,
+    );
+
+    expect(
+      screen.getAllByText('Sankalp Abhyasika').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('SA')).toBeInTheDocument();
+    expect(screen.queryByText('Primary Administrator')).not.toBeInTheDocument();
+    expect(screen.queryByText('Administrator')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Secondary Administrator'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Additional Admin')).not.toBeInTheDocument();
   });
 });

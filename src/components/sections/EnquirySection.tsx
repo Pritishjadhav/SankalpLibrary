@@ -88,7 +88,7 @@ export function EnquirySection({ selectedHallOption }: EnquirySectionProps) {
         status: 'success',
         message:
           response.message ||
-          'Thank you for your enquiry. Our team at Sankalp Library will get in touch with you shortly.',
+          'Thank you! Your enquiry has been submitted successfully. Our team will contact you shortly.',
       });
       reset({
         fullName: '',
@@ -136,7 +136,7 @@ export function EnquirySection({ selectedHallOption }: EnquirySectionProps) {
               <span className="text-[#477BC4]">Your Goals.</span>
             </h2>
             <p className="mt-3.5 text-base leading-relaxed text-[#64748B]">
-              Interested in joining Sankalp Library? Submit your enquiry and
+              Interested in joining Sankalp Abhyasika? Submit your enquiry and
               our team will assist you with admission, membership and study hall
               information.
             </p>

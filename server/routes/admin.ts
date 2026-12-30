@@ -1,4 +1,3 @@
-import argon2 from 'argon2';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -20,6 +19,7 @@ import {
 } from '../services/storageService';
 import { generateRandomToken } from '../utils/crypto';
 import { buildDocumentDownloadFilename } from '../utils/filename';
+import { hashPassword, verifyPassword } from '../utils/password';
 
 const adminPhotoUpload = multer({
   storage: multer.memoryStorage(),
@@ -194,7 +194,7 @@ adminRouter.post('/change-password', async (req, res) => {
       });
     }
 
-    const valid = await argon2.verify(admin.passwordHash, currentPassword);
+    const valid = await verifyPassword(admin.passwordHash, currentPassword);
     if (!valid) {
       return res.status(400).json({
         success: false,
@@ -202,9 +202,7 @@ adminRouter.post('/change-password', async (req, res) => {
       });
     }
 
-    const passwordHash = await argon2.hash(newPassword, {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await hashPassword(newPassword);
 
     await prisma.$transaction([
       prisma.user.update({
@@ -276,8 +274,8 @@ adminRouter.get('/admins', async (req, res) => {
 
     if (search) {
       where.OR = [
-        { fullName: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
+        { fullName: { contains: search } },
+        { email: { contains: search } },
       ];
     }
 
@@ -342,9 +340,7 @@ adminRouter.post('/admins', requirePrimaryAdmin, async (req, res) => {
         ? generateRandomToken(16)
         : email;
 
-    const passwordHash = await argon2.hash(initialPassword, {
-      type: argon2.argon2id,
-    });
+    const passwordHash = await hashPassword(initialPassword);
 
     const fullName = deriveNameFromEmail(email);
 
@@ -628,12 +624,12 @@ adminRouter.get('/students', async (req, res) => {
 
     if (search) {
       where.OR = [
-        { fullName: { contains: search, mode: 'insensitive' } },
-        { email: { contains: search, mode: 'insensitive' } },
-        { studentRegId: { contains: search, mode: 'insensitive' } },
+        { fullName: { contains: search } },
+        { email: { contains: search } },
+        { studentRegId: { contains: search } },
         {
           studentProfile: {
-            mobileNumber: { contains: search, mode: 'insensitive' },
+            mobileNumber: { contains: search },
           },
         },
       ];

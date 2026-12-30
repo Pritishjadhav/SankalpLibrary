@@ -167,13 +167,22 @@ export function DashboardLayout({
 
   const renderBottomAccountAndLogout = (onLogoutClick: () => void) => {
     const isAdmin = user?.role === 'ADMIN';
+    const displayName = isAdmin
+      ? 'Sankalp Abhyasika'
+      : user?.fullName || 'Account';
+    const subtitle = isAdmin
+      ? user?.isPrimaryAdmin
+        ? 'Primary Administrator'
+        : null
+      : 'Student Account';
+
     return (
       <div className="shrink-0 border-t border-[#E3EAF2] bg-[#FFFFFF] px-3 pt-3.5 pb-4">
         {/* Logged-in Account Information */}
         <div className="flex items-center gap-3 rounded-xl border border-[#E3EAF2]/80 bg-[#F4F8FF]/55 px-3 py-2.5 transition-colors hover:bg-[#F4F8FF]">
           <UserAvatar
             src={user?.photoUrl}
-            name={user?.fullName}
+            name={displayName}
             isAdmin={isAdmin}
             shape="circle"
             sizeClass="h-10 w-10"
@@ -182,20 +191,16 @@ export function DashboardLayout({
 
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[#29384C]">
-              {user?.fullName || 'Account'}
+              {displayName}
             </p>
             {!isAdmin && user?.studentRegId ? (
               <p className="tabular-nums-jakarta truncate text-[11px] font-medium text-[#477BC4]">
                 {user.studentRegId}
               </p>
             ) : null}
-            <p className="truncate text-[11px] text-[#64748B]">
-              {isAdmin
-                ? user?.isPrimaryAdmin
-                  ? 'Primary Administrator'
-                  : 'Administrator'
-                : 'Student Account'}
-            </p>
+            {subtitle ? (
+              <p className="truncate text-[11px] text-[#64748B]">{subtitle}</p>
+            ) : null}
           </div>
         </div>
 

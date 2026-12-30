@@ -1,6 +1,4 @@
-import argon2 from 'argon2';
 import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
 import {
   forgotPasswordSchema,
   loginSchema,
@@ -21,14 +19,14 @@ import {
 } from '../services/notificationService';
 import { readPrivateObjectBuffer } from '../services/storageService';
 import { generateRandomToken, hashToken } from '../utils/crypto';
+import { hashPassword, verifyPassword } from '../utils/password';
+import { createRateLimiter } from '../utils/rateLimiter';
 
 export const authRouter = Router();
 
-const authRateLimiter = rateLimit({
+const authRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   limit: 15,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
   message: {
     success: false,
     message: 'Too many authentication attempts. Please try again in a few minutes.',
@@ -61,9 +59,7 @@ authRouter.post(
         });
       }
 
-      const passwordHash = await argon2.hash(password, {
-        type: argon2.argon2id,
-      });
+      const passwordHash = await hashPassword(password);
       const studentRegId = await generateStudentRegistrationId();
 
       const user = await prisma.user.create({
@@ -153,7 +149,7 @@ authRouter.post(
         });
       }
 
-      const isValidPassword = await argon2.verify(user.passwordHash, password);
+      const isValidPassword = await verifyPassword(user.passwordHash, password);
       if (!isValidPassword) {
         return res.status(401).json({
           success: false,
@@ -448,9 +444,7 @@ authRouter.post(
         });
       }
 
-      const passwordHash = await argon2.hash(password, {
-        type: argon2.argon2id,
-      });
+      const passwordHash = await hashPassword(password);
 
       await prisma.$transaction([
         prisma.user.update({

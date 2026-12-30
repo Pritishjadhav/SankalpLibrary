@@ -1,0 +1,41 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sankalp-abhyasika",
+  "account_id": "45a0a5fdd17fde2723e508659a043e0a",
+  "main": "server/worker.ts",
+  "compatibility_date": "2025-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "alias": {
+    "pdfkit": "./node_modules/pdfkit/js/pdfkit.standalone.js"
+  },
+  "define": {
+    "__filename": "\"/worker.js\""
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "sankalp-abhyasika-db",
+      "database_id": "eafae574-08db-4f70-8d7f-b0fbe1cd2474",
+      "migrations_dir": "prisma/d1-migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "R2_STORAGE",
+      "bucket_name": "sankalp-abhyasika-storage"
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "ENQUIRY_RECIPIENT_EMAIL": "sankalpabhyasika25@gmail.com"
+  }
+}

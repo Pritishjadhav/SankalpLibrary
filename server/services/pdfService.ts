@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { prisma } from '../db/prisma';
+import { PDFDocument } from '../utils/pdfkit';
+import { getWorkerAssets } from '../utils/workerAssets';
 import { readPrivateObjectBuffer } from './storageService';
 
 function formatInr(paise: number): string {
@@ -22,6 +23,15 @@ function formatDateIn(d: Date): string {
 
 async function loadLogoBuffer(): Promise<Buffer | null> {
   try {
+    const assets = getWorkerAssets();
+    if (assets) {
+      const res = await assets.fetch(
+        'https://assets.local/images/sankalp-logo-optimized.png',
+      );
+      if (res.ok) {
+        return Buffer.from(await res.arrayBuffer());
+      }
+    }
     const logoPath = path.resolve(
       process.cwd(),
       'public/images/sankalp-logo-optimized.png',
@@ -211,12 +221,12 @@ export async function generateBookingTicketPdfBuffer(
     .font('Helvetica')
     .fontSize(8.5)
     .text(
-      'Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar - 410505, Maharashtra',
+      'Vision Academy, Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar - 410505, Maharashtra',
       170,
       466,
       { width: 360 },
     )
-    .text('Contact: +91 7755999944 | Email: visionacademy510@gmail.com', 170, 492);
+    .text('Contact: +91 7755999944 | Email: sankalpabhyasika25@gmail.com', 170, 492);
 
   doc.end();
   const buffer = await done;
@@ -351,7 +361,7 @@ export async function generatePaymentReceiptPdfBuffer(
     .font('Helvetica')
     .fontSize(8.5)
     .text(
-      'Sankalp Library · Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar - 410505 | +91 7755999944',
+      'Sankalp Library · Vision Academy, Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar - 410505 | +91 7755999944',
       56,
       472,
       { width: 480 },

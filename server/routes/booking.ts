@@ -362,7 +362,14 @@ bookingRouter.get('/halls/:hallId/seats', async (req, res) => {
         supportsTimeSlots: hall.supportsTimeSlots,
         allowSharedSlotBooking: hall.allowSharedSlotBooking,
         isUnderMaintenance: hall.isUnderMaintenance,
-        seatLayout: hall.seatLayout,
+        seatLayout: hall.seatLayout
+          ? {
+              ...hall.seatLayout,
+              aisleAfterCols: JSON.parse(
+                hall.seatLayout.aisleAfterCols || '[]',
+              ) as number[],
+            }
+          : null,
         timeSlots: hall.hallTimeSlots
           .filter((h) => h.timeSlot.isActive)
           .map((h) => h.timeSlot),
@@ -641,19 +648,27 @@ bookingRouter.post('/hold', async (req, res) => {
         },
       });
 
-      await tx.seatReservation.create({
-        data: {
-          bookingId: created.id,
-          hallId,
-          seatId,
-          timeSlotId,
-          startDate,
-          endDate,
-          kind: 'CHECKOUT_HOLD',
-          status: 'ACTIVE',
-          expiresAt: holdExpiresAt,
-        },
-      });
+      try {
+        await tx.seatReservation.create({
+          data: {
+            bookingId: created.id,
+            hallId,
+            seatId,
+            timeSlotId,
+            startDate,
+            endDate,
+            kind: 'CHECKOUT_HOLD',
+            status: 'ACTIVE',
+            expiresAt: holdExpiresAt,
+          },
+        });
+      } catch (err) {
+        await tx.booking.delete({ where: { id: created.id } }).catch(() => {});
+        throw new Error(
+          'This seat has just been reserved or booked by another student.',
+          { cause: err },
+        );
+      }
 
       return created;
     });

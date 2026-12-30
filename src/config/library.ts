@@ -38,7 +38,7 @@ export type EnquiryServiceOption = (typeof ENQUIRY_SERVICE_OPTIONS)[number];
 
 export const LIBRARY_CONFIG = {
   brand: {
-    name: 'Sankalp Library',
+    name: 'Sankalp Abhyasika',
     tagline: 'A dedicated space for focused learning and academic success.',
     shortTagline: 'Focused Study Environment · Rajgurunagar',
   },
@@ -46,24 +46,28 @@ export const LIBRARY_CONFIG = {
     person: 'Mr. Mayur Suresh Ghumatkar Sir',
     phoneDisplay: '+91 7755999944',
     phoneHref: 'tel:+917755999944',
-    email: 'visionacademy510@gmail.com',
-    emailHref: 'mailto:visionacademy510@gmail.com',
+    email: 'sankalpabhyasika25@gmail.com',
+    emailHref: 'mailto:sankalpabhyasika25@gmail.com',
     whatsappNumber: '917755999944',
     whatsappMessage:
-      'Hello Sir, I would like to enquire about admission and seat availability at Sankalp Library.',
+      'Hello Sir, I would like to enquire about admission and seat availability at Sankalp Abhyasika.',
     get whatsappHref() {
       return `https://wa.me/${this.whatsappNumber}?text=${encodeURIComponent(
         this.whatsappMessage,
       )}`;
     },
+    addressHeading: 'Vision Academy',
     addressLines: [
+      'Vision Academy',
       'Opposite K.T.E.S. School,',
       'Post Office Road, Wada Road,',
       'Rajgurunagar – 410505,',
       'Maharashtra, India.',
     ],
-    fullAddress:
+    addressBody:
       'Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar – 410505, Maharashtra, India.',
+    fullAddress:
+      'Vision Academy, Opposite K.T.E.S. School, Post Office Road, Wada Road, Rajgurunagar – 410505, Maharashtra, India.',
   },
   location: {
     primaryMapsUrl: 'https://maps.app.goo.gl/eR5R4MCW4aq7xkFT8?g_st=aw',
@@ -191,12 +195,12 @@ export const LIBRARY_CONFIG = {
     { label: 'Contact Us', href: '/#contact', sectionId: 'contact' },
   ],
   seo: {
-    title: 'Sankalp Library | Dedicated Study Library in Rajgurunagar',
+    title: 'Sankalp Abhyasika | Dedicated Study Space in Rajgurunagar',
     description:
-      'Sankalp Library in Rajgurunagar offers dedicated study spaces with three study halls and a total seating capacity of 127 students. Enquire about admission and seat availability today.',
+      'Sankalp Abhyasika in Rajgurunagar offers dedicated study spaces with three study halls and a total seating capacity of 127 students. Enquire about admission and seat availability today.',
     keywords: [
-      'Sankalp Library',
-      'Sankalp Library Rajgurunagar',
+      'Sankalp Abhyasika',
+      'Sankalp Abhyasika Rajgurunagar',
       'Library in Rajgurunagar',
       'Study Library in Rajgurunagar',
       'Study Room in Rajgurunagar',

@@ -16,7 +16,7 @@ async function seedHallsAndSeats() {
       seatPrefix: 'C',
       rows: 6,
       columns: 10,
-      aisleAfterCols: [5],
+      aisleAfterCols: JSON.stringify([5]),
       fallbackImageKey: 'hall-01',
       displayOrder: 1,
     },
@@ -30,7 +30,7 @@ async function seedHallsAndSeats() {
       seatPrefix: 'B',
       rows: 6,
       columns: 6,
-      aisleAfterCols: [3],
+      aisleAfterCols: JSON.stringify([3]),
       fallbackImageKey: 'hall-02',
       displayOrder: 2,
     },
@@ -44,7 +44,7 @@ async function seedHallsAndSeats() {
       seatPrefix: 'G',
       rows: 6,
       columns: 6,
-      aisleAfterCols: [3],
+      aisleAfterCols: JSON.stringify([3]),
       fallbackImageKey: 'hall-03',
       displayOrder: 3,
     },
@@ -75,7 +75,7 @@ async function seedHallsAndSeats() {
         hallId: hall.id,
         rows: cfg.rows,
         columns: cfg.columns,
-        aisleAfterCols: cfg.aisleAfterCols,
+        aisleAfterCols: JSON.stringify(cfg.aisleAfterCols),
         entranceLabel: 'Main Entrance',
       },
     });
@@ -114,16 +114,117 @@ async function seedHallsAndSeats() {
   return createdHalls;
 }
 
-async function syncHall1PhysicalLayout(hallId: string) {
-  const layoutSpec: Array<{
-    num: number;
-    rowIndex: number;
-    side: 'FIRST' | 'OPPOSITE';
-    colIndex: number;
-    positionOrder: number;
-  }> = [];
+type SeatLayoutSpecItem = {
+  num: number;
+  rowIndex: number;
+  side: 'FIRST' | 'OPPOSITE';
+  colIndex: number;
+  positionOrder: number;
+};
 
-  // Row 1: 12 cabins (6 first side: 01-06, 6 opposite side: 07-12), cols 3..8 leaving cols 1..2 open entrance space
+/**
+ * Renumber existing seats by physical position (rowIndex, side, colIndex) inside
+ * a two-phase transaction so existing seat IDs and student bookings stay on
+ * their exact physical desks.
+ */
+async function syncSeatsByPhysicalPosition(
+  hallId: string,
+  prefix: 'C' | 'B' | 'G',
+  layoutSpec: SeatLayoutSpecItem[],
+) {
+  const existingSeats = await prisma.seat.findMany({
+    where: { hallId },
+    select: {
+      id: true,
+      seatNumber: true,
+      rowIndex: true,
+      side: true,
+      colIndex: true,
+    },
+  });
+
+  if (existingSeats.length === 0) {
+    await prisma.seat.createMany({
+      data: layoutSpec.map((item) => ({
+        hallId,
+        seatNumber: `${prefix}-${String(item.num).padStart(2, '0')}`,
+        rowIndex: item.rowIndex,
+        colIndex: item.colIndex,
+        side: item.side,
+        positionOrder: item.positionOrder,
+      })),
+    });
+    return;
+  }
+
+  const byPhysicalPos = new Map(
+    existingSeats.map((s) => [`${s.rowIndex}|${s.side ?? ''}|${s.colIndex}`, s]),
+  );
+
+  const matchedAll = layoutSpec.every((item) =>
+    byPhysicalPos.has(`${item.rowIndex}|${item.side}|${item.colIndex}`),
+  );
+
+  if (matchedAll) {
+    await prisma.$transaction(async (tx) => {
+      for (const item of layoutSpec) {
+        const seat = byPhysicalPos.get(
+          `${item.rowIndex}|${item.side}|${item.colIndex}`,
+        )!;
+        const targetNumber = `${prefix}-${String(item.num).padStart(2, '0')}`;
+        if (seat.seatNumber !== targetNumber) {
+          await tx.seat.update({
+            where: { id: seat.id },
+            data: { seatNumber: `TMP-${seat.id}` },
+          });
+        }
+      }
+      for (const item of layoutSpec) {
+        const seat = byPhysicalPos.get(
+          `${item.rowIndex}|${item.side}|${item.colIndex}`,
+        )!;
+        const targetNumber = `${prefix}-${String(item.num).padStart(2, '0')}`;
+        if (seat.seatNumber !== targetNumber) {
+          await tx.seat.update({
+            where: { id: seat.id },
+            data: {
+              seatNumber: targetNumber,
+              positionOrder: item.positionOrder,
+              isActive: true,
+            },
+          });
+        }
+      }
+    });
+  } else {
+    for (const item of layoutSpec) {
+      const seatNumber = `${prefix}-${String(item.num).padStart(2, '0')}`;
+      await prisma.seat.upsert({
+        where: { hallId_seatNumber: { hallId, seatNumber } },
+        update: {
+          rowIndex: item.rowIndex,
+          colIndex: item.colIndex,
+          side: item.side,
+          positionOrder: item.positionOrder,
+          isActive: true,
+        },
+        create: {
+          hallId,
+          seatNumber,
+          rowIndex: item.rowIndex,
+          colIndex: item.colIndex,
+          side: item.side,
+          positionOrder: item.positionOrder,
+        },
+      });
+    }
+  }
+}
+
+async function syncHall1PhysicalLayout(hallId: string) {
+  const layoutSpec: SeatLayoutSpecItem[] = [];
+
+  // Row 1: 12 cabins (6 first side: 01-06 left-to-right, 6 opposite side: 07-12 left-to-right), cols 3..8 leaving cols 1..2 open entrance space
   for (let i = 0; i < 6; i++) {
     layoutSpec.push({
       num: 1 + i,
@@ -141,17 +242,17 @@ async function syncHall1PhysicalLayout(hallId: string) {
     });
   }
 
-  // Rows 2, 3, 4: 16 cabins each (8 first side + 8 opposite side, passage after col 3)
-  const rowStarts = [
-    { rowIndex: 2, firstStart: 13, oppStart: 21 },
-    { rowIndex: 3, firstStart: 29, oppStart: 37 },
-    { rowIndex: 4, firstStart: 45, oppStart: 53 },
+  // Rows 2, 3, 4: 16 cabins each (8 first side reversed + 8 opposite side forward, passage after col 3)
+  const rowRanges = [
+    { rowIndex: 2, firstEnd: 20, oppStart: 21 },
+    { rowIndex: 3, firstEnd: 36, oppStart: 37 },
+    { rowIndex: 4, firstEnd: 52, oppStart: 53 },
   ];
 
-  for (const r of rowStarts) {
+  for (const r of rowRanges) {
     for (let i = 0; i < 8; i++) {
       layoutSpec.push({
-        num: r.firstStart + i,
+        num: r.firstEnd - i,
         rowIndex: r.rowIndex,
         side: 'FIRST',
         colIndex: i + 1,
@@ -172,49 +273,23 @@ async function syncHall1PhysicalLayout(hallId: string) {
     update: {
       rows: 4,
       columns: 8,
-      aisleAfterCols: [3],
+      aisleAfterCols: JSON.stringify([3]),
       entranceLabel: 'Entrance Door & Open Walking Space',
     },
     create: {
       hallId,
       rows: 4,
       columns: 8,
-      aisleAfterCols: [3],
+      aisleAfterCols: JSON.stringify([3]),
       entranceLabel: 'Entrance Door & Open Walking Space',
     },
   });
 
-  for (const item of layoutSpec) {
-    const seatNumber = `C-${String(item.num).padStart(2, '0')}`;
-    await prisma.seat.upsert({
-      where: { hallId_seatNumber: { hallId, seatNumber } },
-      update: {
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-        isActive: true,
-      },
-      create: {
-        hallId,
-        seatNumber,
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-      },
-    });
-  }
+  await syncSeatsByPhysicalPosition(hallId, 'C', layoutSpec);
 }
 
 async function syncHall2PhysicalLayout(hallId: string) {
-  const layoutSpec: Array<{
-    num: number;
-    rowIndex: number;
-    side: 'FIRST' | 'OPPOSITE';
-    colIndex: number;
-    positionOrder: number;
-  }> = [];
+  const layoutSpec: SeatLayoutSpecItem[] = [];
 
   // Row 1: 3 single-sided cabins (01, 02, 03) on the right side (cols 3..5)
   for (let i = 0; i < 3; i++) {
@@ -227,17 +302,17 @@ async function syncHall2PhysicalLayout(hallId: string) {
     });
   }
 
-  // Rows 2, 3, 4: 10 cabins each (2+3 first side, 2+3 opposite side)
-  const rowStarts = [
-    { rowIndex: 2, firstStart: 4, oppStart: 9 },
-    { rowIndex: 3, firstStart: 14, oppStart: 19 },
-    { rowIndex: 4, firstStart: 24, oppStart: 29 },
+  // Rows 2, 3, 4: 10 cabins each (2+3 first side reversed, 2+3 opposite side forward)
+  const rowRanges = [
+    { rowIndex: 2, firstEnd: 8, oppStart: 9 },
+    { rowIndex: 3, firstEnd: 18, oppStart: 19 },
+    { rowIndex: 4, firstEnd: 28, oppStart: 29 },
   ];
 
-  for (const r of rowStarts) {
+  for (const r of rowRanges) {
     for (let i = 0; i < 5; i++) {
       layoutSpec.push({
-        num: r.firstStart + i,
+        num: r.firstEnd - i,
         rowIndex: r.rowIndex,
         side: 'FIRST',
         colIndex: i + 1,
@@ -258,49 +333,23 @@ async function syncHall2PhysicalLayout(hallId: string) {
     update: {
       rows: 4,
       columns: 5,
-      aisleAfterCols: [2],
+      aisleAfterCols: JSON.stringify([2]),
       entranceLabel: 'Entrance Door & Open Walking Space',
     },
     create: {
       hallId,
       rows: 4,
       columns: 5,
-      aisleAfterCols: [2],
+      aisleAfterCols: JSON.stringify([2]),
       entranceLabel: 'Entrance Door & Open Walking Space',
     },
   });
 
-  for (const item of layoutSpec) {
-    const seatNumber = `B-${String(item.num).padStart(2, '0')}`;
-    await prisma.seat.upsert({
-      where: { hallId_seatNumber: { hallId, seatNumber } },
-      update: {
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-        isActive: true,
-      },
-      create: {
-        hallId,
-        seatNumber,
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-      },
-    });
-  }
+  await syncSeatsByPhysicalPosition(hallId, 'B', layoutSpec);
 }
 
 async function syncHall3PhysicalLayout(hallId: string) {
-  const layoutSpec: Array<{
-    num: number;
-    rowIndex: number;
-    side: 'FIRST' | 'OPPOSITE';
-    colIndex: number;
-    positionOrder: number;
-  }> = [];
+  const layoutSpec: SeatLayoutSpecItem[] = [];
 
   // Row 1: 4 single-sided cabins (01, 02, 03, 04) on the right side (cols 2..5)
   for (let i = 0; i < 4; i++) {
@@ -313,17 +362,17 @@ async function syncHall3PhysicalLayout(hallId: string) {
     });
   }
 
-  // Rows 2, 3, 4: 10 cabins each (2+3 first side, 2+3 opposite side)
-  const rowStarts = [
-    { rowIndex: 2, firstStart: 5, oppStart: 10 },
-    { rowIndex: 3, firstStart: 15, oppStart: 20 },
-    { rowIndex: 4, firstStart: 25, oppStart: 30 },
+  // Rows 2, 3, 4: 10 cabins each (2+3 first side reversed, 2+3 opposite side forward)
+  const rowRanges = [
+    { rowIndex: 2, firstEnd: 9, oppStart: 10 },
+    { rowIndex: 3, firstEnd: 19, oppStart: 20 },
+    { rowIndex: 4, firstEnd: 29, oppStart: 30 },
   ];
 
-  for (const r of rowStarts) {
+  for (const r of rowRanges) {
     for (let i = 0; i < 5; i++) {
       layoutSpec.push({
-        num: r.firstStart + i,
+        num: r.firstEnd - i,
         rowIndex: r.rowIndex,
         side: 'FIRST',
         colIndex: i + 1,
@@ -344,39 +393,19 @@ async function syncHall3PhysicalLayout(hallId: string) {
     update: {
       rows: 4,
       columns: 5,
-      aisleAfterCols: [2],
+      aisleAfterCols: JSON.stringify([2]),
       entranceLabel: 'Entry Gate & Open Space',
     },
     create: {
       hallId,
       rows: 4,
       columns: 5,
-      aisleAfterCols: [2],
+      aisleAfterCols: JSON.stringify([2]),
       entranceLabel: 'Entry Gate & Open Space',
     },
   });
 
-  for (const item of layoutSpec) {
-    const seatNumber = `G-${String(item.num).padStart(2, '0')}`;
-    await prisma.seat.upsert({
-      where: { hallId_seatNumber: { hallId, seatNumber } },
-      update: {
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-        isActive: true,
-      },
-      create: {
-        hallId,
-        seatNumber,
-        rowIndex: item.rowIndex,
-        colIndex: item.colIndex,
-        side: item.side,
-        positionOrder: item.positionOrder,
-      },
-    });
-  }
+  await syncSeatsByPhysicalPosition(hallId, 'G', layoutSpec);
 }
 
 async function seedTimeSlots(hallIds: string[]) {

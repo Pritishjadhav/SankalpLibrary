@@ -62,7 +62,7 @@ export function AboutSection() {
             </div>
 
             <p className="mt-4 text-base leading-relaxed text-[#64748B]">
-              Sankalp Library is a dedicated study space in Rajgurunagar,
+              Sankalp Abhyasika is a dedicated study space in Rajgurunagar,
               offering three study halls with a combined seating capacity of 127
               students. Our study spaces are designed to support academic
               preparation, competitive examinations and consistent learning.

@@ -88,7 +88,7 @@ export default function AdminLoginPage() {
               Admin Sign In
             </h1>
             <p className="mt-1.5 text-sm text-[#64748B]">
-              Sign in to manage Sankalp Library student records
+              Sign in to manage Sankalp Abhyasika student records
             </p>
           </div>
 

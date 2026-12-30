@@ -103,7 +103,7 @@ export default function StudentSignUpPage() {
               Student Sign Up
             </h1>
             <p className="mt-1.5 text-sm text-[#64748B]">
-              Create your Sankalp Library student account
+              Create your Sankalp Abhyasika student account
             </p>
           </div>
 

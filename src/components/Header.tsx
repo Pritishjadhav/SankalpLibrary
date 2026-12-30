@@ -113,7 +113,7 @@ export function Header() {
               }
             }}
             className="inline-flex rounded-lg focus-visible:outline-2 focus-visible:outline-[#477BC4]"
-            aria-label="Sankalp Library Home"
+            aria-label="Sankalp Abhyasika Home"
           >
             <BrandLogo showLocation />
           </Link>
@@ -239,7 +239,7 @@ export function Header() {
                   <Link
                     to="/"
                     onClick={() => closeDrawer()}
-                    aria-label="Sankalp Library Home"
+                    aria-label="Sankalp Abhyasika Home"
                   >
                     <BrandLogo showLocation />
                   </Link>

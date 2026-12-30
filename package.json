@@ -10,7 +10,7 @@
     "dev:client": "vite --bypass-lock",
     "dev:server": "tsx watch server/index.ts",
     "prebuild": "npm run generate:logo",
-    "build": "npx prisma generate && tsc -b && vite build",
+    "build": "DATABASE_URL=file:./prisma/dev.db npx prisma generate && tsc -b && vite build",
     "db:migrate:deploy": "prisma migrate deploy",
     "start": "NODE_ENV=production tsx server/index.ts",
     "lint": "oxlint",
@@ -22,6 +22,9 @@
     "@aws-sdk/s3-request-presigner": "^3.1196.0",
     "@headlessui/react": "^2.2.10",
     "@hookform/resolvers": "^7.0.26",
+    "@noble/hashes": "^2.5.1",
+    "@prisma/adapter-d1": "^6.19.3",
+    "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^6.19.3",
     "@tailwindcss/vite": "^4.3.5",
     "argon2": "^0.45.3",
@@ -47,6 +50,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261227.1",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@types/cookie-parser": "^1.4.10",
@@ -69,6 +73,7 @@
     "tsx": "^4.23.16",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
   }
 }
