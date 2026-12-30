@@ -36,6 +36,10 @@
   },
   "vars": {
     "NODE_ENV": "production",
+    "APP_URL": "https://sankalp-abhyasika.sankalp-library.workers.dev",
+    "ALLOWED_ORIGIN": "https://sankalp-abhyasika.sankalp-library.workers.dev",
+    "PRIMARY_ADMIN_EMAIL": "sankalpabhyasika25@gmail.com",
+    "ADMIN_EMAIL": "sankalpabhyasika25@gmail.com",
     "ENQUIRY_RECIPIENT_EMAIL": "sankalpabhyasika25@gmail.com",
     "SMTP_FROM": "Sankalp Abhyasika <onboarding@resend.dev>"
   }
