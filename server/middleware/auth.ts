@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../db/prisma';
 import { hashToken } from '../utils/crypto';
+import { getAllowedOrigins } from '../utils/origins';
 
 export const SESSION_COOKIE_NAME = 'sankalp_session';
 
@@ -155,17 +156,7 @@ export function requireSameOrigin(
     ? [`https://${host}`, `http://${host}`]
     : [];
 
-  const allowed = [
-    process.env.ALLOWED_ORIGIN || 'http://localhost:5173',
-    process.env.APP_URL || 'http://localhost:5173',
-    ...(process.env.RAILWAY_PUBLIC_DOMAIN
-      ? [`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`]
-      : []),
-    ...sameHostOrigins,
-    'http://localhost:5173',
-    'http://localhost:5174',
-    'http://localhost:3001',
-  ];
+  const allowed = getAllowedOrigins(sameHostOrigins);
 
   if (!allowed.includes(origin)) {
     return res.status(403).json({

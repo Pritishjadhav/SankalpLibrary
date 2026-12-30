@@ -10,6 +10,7 @@ import { enquiryRouter } from './routes/enquiry';
 import { filesRouter } from './routes/files';
 import { notificationsRouter } from './routes/notifications';
 import { studentRouter } from './routes/student';
+import { getAllowedOrigins } from './utils/origins';
 
 export function createApp() {
   const app = express();
@@ -28,15 +29,7 @@ export function createApp() {
           callback(null, true);
           return;
         }
-        const allowedOrigins = [
-          process.env.ALLOWED_ORIGIN || 'http://localhost:5173',
-          process.env.APP_URL || 'http://localhost:5173',
-          ...(process.env.RAILWAY_PUBLIC_DOMAIN
-            ? [`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`]
-            : []),
-          'http://localhost:5173',
-          'http://localhost:5174',
-        ];
+        const allowedOrigins = getAllowedOrigins();
         if (allowedOrigins.includes(origin)) {
           callback(null, true);
         } else {

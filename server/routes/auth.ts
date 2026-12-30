@@ -19,6 +19,7 @@ import {
 } from '../services/notificationService';
 import { readPrivateObjectBuffer } from '../services/storageService';
 import { generateRandomToken, hashToken } from '../utils/crypto';
+import { getPrimaryAppUrl } from '../utils/origins';
 import { hashPassword, verifyPassword } from '../utils/password';
 import { createRateLimiter } from '../utils/rateLimiter';
 
@@ -378,11 +379,7 @@ authRouter.post(
         },
       });
 
-      const appUrl = (
-        process.env.APP_URL ||
-        process.env.ALLOWED_ORIGIN ||
-        'http://localhost:5173'
-      ).replace(/\/$/, '');
+      const appUrl = getPrimaryAppUrl();
       const resetUrl = `${appUrl}/reset-password?token=${rawToken}`;
 
       try {
