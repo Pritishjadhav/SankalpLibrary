@@ -504,7 +504,17 @@ export default function BookSeatPage() {
                   <PaymentSubmissionPanel
                     bookingId={activeHold.id}
                     bookingCode={activeHold.bookingCode}
-                    totalPayablePaise={preview.totalPayablePaise}
+                    totalPayablePaise={
+                      activeHold.totalPayablePaise ?? preview.totalPayablePaise
+                    }
+                    breakdown={{
+                      baseFeePaise: preview.baseFeePaise,
+                      extraDays: preview.extraDays,
+                      extraDayRatePaise: preview.extraDayRatePaise,
+                      extraChargesPaise: preview.extraChargesPaise,
+                      depositPaise: preview.depositPaise,
+                      discountPaise: preview.discountPaise,
+                    }}
                     upiId={preview.paymentSettings.upiId}
                     recipientName={preview.paymentSettings.recipientName}
                     qrUrl={preview.paymentSettings.qrUrl}

@@ -13,10 +13,20 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../services/apiClient';
 
+export interface PaymentBreakdown {
+  baseFeePaise: number;
+  extraDays?: number;
+  extraDayRatePaise?: number;
+  extraChargesPaise?: number;
+  depositPaise?: number;
+  discountPaise?: number;
+}
+
 interface PaymentSubmissionPanelProps {
   bookingId: string;
   bookingCode?: string;
   totalPayablePaise: number;
+  breakdown?: PaymentBreakdown;
   upiId?: string;
   recipientName?: string;
   qrUrl?: string | null;
@@ -27,7 +37,7 @@ interface PaymentSubmissionPanelProps {
 
 function fmtInr(paise: number): string {
   return `₹${(paise / 100).toLocaleString('en-IN', {
-    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
 }
@@ -36,6 +46,7 @@ export function PaymentSubmissionPanel({
   bookingId,
   bookingCode,
   totalPayablePaise,
+  breakdown,
   upiId = '',
   recipientName = 'Sankalp Library',
   qrUrl = null,
@@ -218,13 +229,30 @@ export function PaymentSubmissionPanel({
       ) : null}
 
       {method === 'UPI_QR' ? (
-        <div className="grid gap-5 rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4 sm:grid-cols-2">
-          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E3EAF2] bg-white p-4">
+        <div className="space-y-4 rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4 sm:p-5">
+          {/* UPI Payment Checkout Header & Total Payable Above QR Code */}
+          <div className="rounded-xl border border-[#D4E2F6] bg-white p-4 text-center shadow-xs">
+            <p className="text-xs font-bold tracking-wide text-[#477BC4] uppercase">
+              UPI Payment Checkout{bookingCode ? ` • ${bookingCode}` : ''}
+            </p>
+            <p className="mt-2 text-xs font-semibold text-[#64748B]">
+              Total Payable Amount
+            </p>
+            <p className="mt-1 text-3xl font-extrabold tracking-tight text-[#29384C] sm:text-4xl">
+              {fmtInr(totalPayablePaise)}
+            </p>
+            <p className="mt-2 text-xs font-medium text-[#475569]">
+              Scan the QR code and pay the exact amount shown above.
+            </p>
+          </div>
+
+          {/* QR Code + Recipient Details */}
+          <div className="flex flex-col items-center justify-center rounded-xl border border-[#E3EAF2] bg-white p-5">
             {qrUrl ? (
               <img
                 src={qrUrl}
-                alt="Sankalp Library UPI QR Code"
-                className="h-44 w-44 rounded-lg object-contain"
+                alt="Sankalp Abhyasika UPI QR Code"
+                className="h-48 w-48 rounded-lg object-contain sm:h-52 sm:w-52"
               />
             ) : (
               <div className="flex h-40 w-40 flex-col items-center justify-center rounded-lg border border-dashed border-[#CBD5E1] text-center text-xs text-[#64748B]">
@@ -232,57 +260,113 @@ export function PaymentSubmissionPanel({
                 QR not configured
               </div>
             )}
-            <p className="mt-2 text-[11px] font-medium text-[#64748B]">
+            <p className="mt-2.5 text-xs font-semibold text-[#29384C]">
               Payee: {recipientName}
             </p>
-          </div>
-
-          <div className="space-y-3">
-            <div className="rounded-xl border border-[#E3EAF2] bg-white p-3.5">
-              <p className="text-[11px] font-medium text-[#64748B]">
-                Total Payable Amount {bookingCode ? `(${bookingCode})` : ''}
-              </p>
-              <p className="mt-0.5 text-2xl font-bold text-[#29384C]">
-                {fmtInr(totalPayablePaise)}
-              </p>
-            </div>
 
             {upiId ? (
-              <div className="rounded-xl border border-[#E3EAF2] bg-white p-3">
-                <p className="text-[11px] font-medium text-[#64748B]">UPI ID</p>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <code className="truncate text-xs font-semibold text-[#29384C]">
+              <div className="mt-3 flex w-full max-w-xs items-center justify-between gap-2 rounded-xl border border-[#E3EAF2] bg-[#F4F8FF]/60 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium text-[#64748B]">
+                    UPI ID
+                  </p>
+                  <code className="block truncate text-xs font-semibold text-[#29384C]">
                     {upiId}
                   </code>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(upiId);
-                      setCopiedUpi(true);
-                      setTimeout(() => setCopiedUpi(false), 2000);
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#E4EDFA] px-2.5 py-1 text-[11px] font-semibold text-[#477BC4]"
-                  >
-                    {copiedUpi ? (
-                      <>
-                        <Check className="h-3 w-3" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3 w-3" /> Copy
-                      </>
-                    )}
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(upiId);
+                    setCopiedUpi(true);
+                    setTimeout(() => setCopiedUpi(false), 2000);
+                  }}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#E4EDFA] px-2.5 py-1.5 text-[11px] font-semibold text-[#477BC4]"
+                >
+                  {copiedUpi ? (
+                    <>
+                      <Check className="h-3 w-3" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" /> Copy
+                    </>
+                  )}
+                </button>
               </div>
             ) : null}
 
             {instructions ? (
-              <p className="text-xs leading-relaxed text-[#64748B]">
+              <p className="mt-3 text-center text-xs leading-relaxed text-[#64748B]">
                 {instructions}
               </p>
             ) : null}
           </div>
+
+          {/* Payment Breakdown Table */}
+          {breakdown ? (
+            <div className="overflow-hidden rounded-xl border border-[#E3EAF2] bg-white">
+              <div className="border-b border-[#E3EAF2] bg-[#F4F8FF]/60 px-4 py-2.5">
+                <p className="text-xs font-bold text-[#29384C]">
+                  Payment Breakdown
+                </p>
+              </div>
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-[#E3EAF2] text-[#64748B]">
+                    <th className="px-4 py-2 text-left font-semibold">
+                      Particulars
+                    </th>
+                    <th className="px-4 py-2 text-right font-semibold">
+                      Amount
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E3EAF2] text-[#29384C]">
+                  <tr>
+                    <td className="px-4 py-2.5">Membership Fee</td>
+                    <td className="px-4 py-2.5 text-right font-medium">
+                      {fmtInr(breakdown.baseFeePaise)}
+                    </td>
+                  </tr>
+                  {(breakdown.extraDays ?? 0) > 0 &&
+                  (breakdown.extraChargesPaise ?? 0) > 0 ? (
+                    <tr className="bg-[#FFFBEB]/60 text-[#92400E]">
+                      <td className="px-4 py-2.5">
+                        Extra Days ({breakdown.extraDays} ×{' '}
+                        {fmtInr(breakdown.extraDayRatePaise ?? 2333)})
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-medium">
+                        {fmtInr(breakdown.extraChargesPaise ?? 0)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {(breakdown.depositPaise ?? 0) > 0 ? (
+                    <tr>
+                      <td className="px-4 py-2.5">Refundable Deposit</td>
+                      <td className="px-4 py-2.5 text-right font-medium">
+                        {fmtInr(breakdown.depositPaise ?? 0)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {(breakdown.discountPaise ?? 0) > 0 ? (
+                    <tr className="text-[#15803D]">
+                      <td className="px-4 py-2.5">Discount</td>
+                      <td className="px-4 py-2.5 text-right font-medium">
+                        -{fmtInr(breakdown.discountPaise ?? 0)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  <tr className="bg-[#F4F8FF]/50 font-bold text-[#29384C]">
+                    <td className="px-4 py-2.5">Total Payable</td>
+                    <td className="px-4 py-2.5 text-right text-[#477BC4]">
+                      {fmtInr(totalPayablePaise)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="rounded-2xl border border-[#E3EAF2] bg-[#FAF8F4] p-4 text-xs">

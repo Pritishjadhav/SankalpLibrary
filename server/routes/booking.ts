@@ -700,7 +700,7 @@ bookingRouter.post('/hold', async (req, res) => {
       } catch (err) {
         await tx.booking.delete({ where: { id: created.id } }).catch(() => {});
         throw new Error(
-          'This seat has just been reserved or booked by another student.',
+          'This seat is no longer available for your selected dates. Please select another available seat.',
           { cause: err },
         );
       }
@@ -732,12 +732,21 @@ bookingRouter.post('/hold', async (req, res) => {
 
     return res.status(201).json({ success: true, booking });
   } catch (err) {
-    return res.status(409).json({
+    console.error('[Booking Hold] Error:', err);
+    const rawMsg = err instanceof Error ? err.message : '';
+    const isSafeBusinessMsg =
+      rawMsg.startsWith('This seat') ||
+      rawMsg.startsWith('This study hall') ||
+      rawMsg.startsWith('Selected seat') ||
+      rawMsg.startsWith('Selected study time slot') ||
+      rawMsg.startsWith('Selected membership plan') ||
+      rawMsg.startsWith('Membership fee has not');
+
+    return res.status(isSafeBusinessMsg ? 409 : 500).json({
       success: false,
-      message:
-        err instanceof Error
-          ? err.message
-          : 'Unable to reserve this seat. Please choose another seat.',
+      message: isSafeBusinessMsg
+        ? rawMsg
+        : 'Unable to reserve this seat right now. Please try again.',
     });
   }
 });

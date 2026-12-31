@@ -101,9 +101,19 @@ export async function resolvePlanPricing(params: {
   };
 }
 
+function isPostgresConnection(): boolean {
+  const isWorker =
+    typeof navigator !== 'undefined' &&
+    navigator.userAgent === 'Cloudflare-Workers';
+  if (isWorker) return false;
+  const url = process.env.DATABASE_URL || '';
+  return url.startsWith('postgres://') || url.startsWith('postgresql://');
+}
+
 /**
- * Acquires a PostgreSQL advisory transaction lock on the seatId so simultaneous
- * requests for the same seat serialize cleanly and never double-book.
+ * Verifies seat & hall eligibility, expires stale checkout holds, and enforces
+ * atomic concurrency protection on both PostgreSQL (advisory lock) and
+ * Cloudflare D1 / SQLite (single-writer transaction + partial unique index).
  */
 export async function lockAndVerifySeatAvailability(
   tx: Prisma.TransactionClient,
@@ -116,7 +126,23 @@ export async function lockAndVerifySeatAvailability(
     excludeBookingId?: string;
   },
 ): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.seatId}))`;
+  if (isPostgresConnection()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${params.seatId}))`;
+  }
+
+  const now = new Date();
+  await tx.seatReservation.updateMany({
+    where: {
+      seatId: params.seatId,
+      status: 'ACTIVE',
+      kind: 'CHECKOUT_HOLD',
+      expiresAt: { lte: now },
+    },
+    data: {
+      status: 'EXPIRED',
+      releasedAt: now,
+    },
+  });
 
   const [seat, hall, requestedSlot] = await Promise.all([
     tx.seat.findUnique({ where: { id: params.seatId } }),
@@ -140,7 +166,6 @@ export async function lockAndVerifySeatAvailability(
     throw new Error('Selected study time slot is not active.');
   }
 
-  const now = new Date();
   const overlappingReservations = await tx.seatReservation.findMany({
     where: {
       seatId: params.seatId,
@@ -162,7 +187,7 @@ export async function lockAndVerifySeatAvailability(
   for (const resv of overlappingReservations) {
     if (!hall.allowSharedSlotBooking || requestedSlot.isFullDay) {
       throw new Error(
-        'This seat is already reserved or booked for the selected dates.',
+        'This seat is no longer available for your selected dates. Please select another available seat.',
       );
     }
     if (doTimeSlotsOverlap(requestedSlot, resv.timeSlot)) {
