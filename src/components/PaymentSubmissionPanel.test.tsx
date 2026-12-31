@@ -1,7 +1,16 @@
 import '@testing-library/jest-dom/vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { PaymentSubmissionPanel } from './PaymentSubmissionPanel';
+
+const apiFetchMock = vi.fn().mockResolvedValue({
+  success: true,
+  message: 'Payment proof submitted.',
+});
+
+vi.mock('../services/apiClient', () => ({
+  apiFetch: (...args: unknown[]) => apiFetchMock(...args),
+}));
 
 describe('PaymentSubmissionPanel UPI Checkout', () => {
   it('displays Total Payable Amount prominently above the QR code with breakdown table', () => {
@@ -73,5 +82,59 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
     ).toBeInTheDocument();
     expect(screen.queryByText('Refundable Deposit')).not.toBeInTheDocument();
     expect(screen.getAllByText('₹700.00').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('allows submitting UPI payment proof with an empty optional UTR number', async () => {
+    const createObjectUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockReturnValue('blob:mock-preview');
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => {});
+    const onSuccess = vi.fn();
+    const { container } = render(
+      <PaymentSubmissionPanel
+        bookingId="bk-3"
+        bookingCode="SB-2027-0003"
+        totalPayablePaise={70000}
+        breakdown={{
+          baseFeePaise: 70000,
+          depositPaise: 0,
+        }}
+        upiId="sankalp@upi"
+        recipientName="Sankalp Abhyasika"
+        qrUrl="https://example.com/qr.png"
+        onSuccess={onSuccess}
+      />,
+    );
+
+    expect(
+      screen.getByText('UTR / Transaction Reference Number (Optional)'),
+    ).toBeInTheDocument();
+    const utrInput = screen.getByPlaceholderText(
+      'Enter UTR number, if available.',
+    );
+    expect(utrInput).not.toBeRequired();
+
+    const fileInput = container.querySelector(
+      'input[type="file"]',
+    ) as HTMLInputElement;
+    const file = new File(['png-bytes'], 'receipt.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const submitBtn = screen.getByRole('button', {
+      name: /Submit for Verification/i,
+    });
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/booking/bk-3/payment-proof',
+        expect.objectContaining({ method: 'POST' }),
+      );
+    });
+    expect(onSuccess).toHaveBeenCalled();
+    createObjectUrlSpy.mockRestore();
+    revokeObjectUrlSpy.mockRestore();
   });
 });

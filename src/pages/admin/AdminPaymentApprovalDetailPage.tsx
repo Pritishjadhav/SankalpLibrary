@@ -47,6 +47,7 @@ interface PaymentApprovalDetail {
     startDate: string;
     endDate: string;
     baseFeePaise: number;
+    extraChargesPaise?: number;
     depositPaise: number;
     totalPayablePaise: number;
     admissionType?: string;
@@ -244,6 +245,14 @@ export default function AdminPaymentApprovalDetailPage() {
                     </dd>
                   </div>
                   <div>
+                    <dt className="text-[#64748B]">Admission Type</dt>
+                    <dd className="font-semibold text-[#29384C]">
+                      {payment.booking.admissionType === 'OLD_ADMISSION'
+                        ? 'Old Admission'
+                        : 'New Admission'}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-[#64748B]">Membership Fee / Deposit</dt>
                     <dd className="font-semibold text-[#29384C]">
                       ₹
@@ -256,6 +265,17 @@ export default function AdminPaymentApprovalDetailPage() {
                       ).toLocaleString('en-IN')}
                     </dd>
                   </div>
+                  {(payment.booking.extraChargesPaise ?? 0) > 0 ? (
+                    <div>
+                      <dt className="text-[#64748B]">Extra-Day Charges</dt>
+                      <dd className="font-semibold text-[#29384C]">
+                        ₹
+                        {(
+                          (payment.booking.extraChargesPaise ?? 0) / 100
+                        ).toLocaleString('en-IN')}
+                      </dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt className="text-[#64748B]">Total Payable Amount</dt>
                     <dd className="text-sm font-bold text-[#477BC4]">
@@ -289,7 +309,9 @@ export default function AdminPaymentApprovalDetailPage() {
                         : 'UPI Transaction Ref / UTR'}
                     </dt>
                     <dd className="font-semibold text-[#29384C]">
-                      {payment.cashReceiptNo || payment.transactionRef || '-'}
+                      {payment.cashReceiptNo ||
+                        payment.transactionRef ||
+                        'Not Provided'}
                     </dd>
                   </div>
                   <div>

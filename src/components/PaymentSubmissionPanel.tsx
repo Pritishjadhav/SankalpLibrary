@@ -221,7 +221,9 @@ export function PaymentSubmissionPanel({
       fd.append('amountPaid', String(totalPayablePaise / 100));
       fd.append('paymentDate', paymentDate);
       if (method === 'UPI_QR') {
-        fd.append('transactionRef', transactionRef.trim());
+        if (transactionRef.trim()) {
+          fd.append('transactionRef', transactionRef.trim());
+        }
       } else {
         fd.append('receiptNumber', receiptNumber.trim());
       }
@@ -528,15 +530,13 @@ export function PaymentSubmissionPanel({
           {method === 'UPI_QR' ? (
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
-                UPI Transaction Reference / UTR *
+                UTR / Transaction Reference Number (Optional)
               </label>
               <input
                 type="text"
-                required
-                minLength={6}
                 value={transactionRef}
                 onChange={(e) => setTransactionRef(e.target.value)}
-                placeholder="e.g. 432910928371"
+                placeholder="Enter UTR number, if available."
                 className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2.5 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
               />
             </div>

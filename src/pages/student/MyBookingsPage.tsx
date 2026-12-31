@@ -25,6 +25,10 @@ interface StudentBookingItem {
   endDate: string;
   bookingStatus: string;
   paymentStatus: string;
+  admissionType?: string;
+  depositVerificationStatus?: string;
+  depositPaise?: number;
+  paidPaise?: number;
   totalPayablePaise: number;
   adminRemarks: string | null;
   hall: { id: string; name: string; code: string; displayOrder?: number };
@@ -85,8 +89,18 @@ export default function MyBookingsPage() {
       const fd = new FormData();
       fd.append('file', proofFile);
       fd.append('paymentMethod', 'UPI_QR');
-      fd.append('amountPaid', String(booking.totalPayablePaise / 100));
-      fd.append('transactionRef', utrInput.trim());
+      const outstandingPaise =
+        booking.admissionType === 'OLD_ADMISSION' &&
+        booking.depositVerificationStatus === 'REJECTED'
+          ? Math.max(
+              booking.depositPaise ?? 0,
+              booking.totalPayablePaise - (booking.paidPaise ?? 0),
+            )
+          : booking.totalPayablePaise;
+      fd.append('amountPaid', String(outstandingPaise / 100));
+      if (utrInput.trim()) {
+        fd.append('transactionRef', utrInput.trim());
+      }
       await apiFetch(`/api/booking/${booking.id}/payment-proof`, {
         method: 'POST',
         body: fd,
@@ -163,12 +177,22 @@ export default function MyBookingsPage() {
         ) : (
           <div className="space-y-4">
             {bookings.map((b) => {
-              const canUploadProof = [
-                'CHECKOUT_HOLD',
-                'EXPIRED',
-                'ADDITIONAL_INFO_REQUIRED',
-                'REJECTED',
-              ].includes(b.bookingStatus);
+              const needsOutstandingDeposit =
+                b.admissionType === 'OLD_ADMISSION' &&
+                b.depositVerificationStatus === 'REJECTED' &&
+                (b.paidPaise ?? 0) < b.totalPayablePaise;
+              const outstandingDepositPaise = Math.max(
+                b.depositPaise ?? 0,
+                b.totalPayablePaise - (b.paidPaise ?? 0),
+              );
+              const canUploadProof =
+                needsOutstandingDeposit ||
+                [
+                  'CHECKOUT_HOLD',
+                  'EXPIRED',
+                  'ADDITIONAL_INFO_REQUIRED',
+                  'REJECTED',
+                ].includes(b.bookingStatus);
               const isConfirmed = b.bookingStatus === 'CONFIRMED';
               const latestCancelReq = b.cancellationRequests?.[0] ?? null;
               const hasPendingCancel = latestCancelReq?.status === 'PENDING';
@@ -308,6 +332,16 @@ export default function MyBookingsPage() {
                     </div>
                   </div>
 
+                  {needsOutstandingDeposit ? (
+                    <div className="mt-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#92400E]">
+                      <strong>Outstanding Deposit Required:</strong> Your
+                      previous offline refundable deposit could not be verified.
+                      Please pay{' '}
+                      <strong>{formatInr(outstandingDepositPaise)}</strong> and
+                      upload payment proof below (UTR optional).
+                    </div>
+                  ) : null}
+
                   {uploadingId === b.id ? (
                     <form
                       onSubmit={(e) => void handleProofSubmit(e, b)}
@@ -324,11 +358,9 @@ export default function MyBookingsPage() {
                       />
                       <input
                         type="text"
-                        required
-                        minLength={6}
                         value={utrInput}
                         onChange={(e) => setUtrInput(e.target.value)}
-                        placeholder="UTR / Reference *"
+                        placeholder="UTR / Reference (Optional)"
                         className="rounded-xl border border-[#E3EAF2] px-3 py-2 text-xs"
                       />
                       <button

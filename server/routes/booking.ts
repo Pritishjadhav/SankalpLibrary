@@ -832,8 +832,13 @@ bookingRouter.post(
         booking.bookingStatus === 'CANCELLED' &&
         booking.paymentStatus === 'REJECTED';
 
+      const canSubmitOutstandingDeposit =
+        booking.admissionType === 'OLD_ADMISSION' &&
+        booking.depositVerificationStatus === 'REJECTED';
+
       if (
         !canResubmitRejected &&
+        !canSubmitOutstandingDeposit &&
         ![
           'CHECKOUT_HOLD',
           'EXPIRED',
@@ -883,11 +888,16 @@ bookingRouter.post(
           });
         }
         cashReceiptNo = rawCashReceiptNo.slice(0, 80);
-      } else {
-        if (rawTxnRef.length < 6) {
+      } else if (rawTxnRef.length > 0) {
+        if (
+          rawTxnRef.length < 6 ||
+          rawTxnRef.length > 120 ||
+          !/^[A-Za-z0-9._:/-]+$/.test(rawTxnRef)
+        ) {
           return res.status(400).json({
             success: false,
-            message: 'Please enter a valid UPI transaction ID / UTR reference.',
+            message:
+              'Please enter a valid UPI transaction ID / UTR reference (6–120 characters), or leave it blank.',
           });
         }
         transactionRef = rawTxnRef;
@@ -902,6 +912,8 @@ bookingRouter.post(
               'This transaction reference has already been submitted for another booking.',
           });
         }
+      } else {
+        transactionRef = null;
       }
 
       const amountRupees = Number(req.body?.amountPaid || 0);
@@ -1023,7 +1035,9 @@ bookingRouter.post(
       const refLabel =
         method === 'CASH'
           ? `Receipt: ${cashReceiptNo}`
-          : `UTR: ${transactionRef}`;
+          : transactionRef
+            ? `UTR: ${transactionRef}`
+            : 'UTR: Not Provided';
       const amountDisplay = `₹${(amountPaise / 100).toLocaleString('en-IN')}`;
 
       await createNotification({

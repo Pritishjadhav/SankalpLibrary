@@ -3067,12 +3067,12 @@ adminOpsRouter.post(
       }
       if (
         payment.booking.admissionType === 'OLD_ADMISSION' &&
-        payment.booking.depositVerificationStatus !== 'VERIFIED'
+        payment.booking.depositVerificationStatus === 'PENDING'
       ) {
         return res.status(400).json({
           success: false,
           message:
-            'Please verify the student’s previous refundable deposit (Old Admission) before confirming this booking.',
+            'Please verify the student’s previous refundable deposit (Deposit Already Paid or Deposit Not Paid) before confirming this booking.',
         });
       }
 
@@ -3097,7 +3097,11 @@ adminOpsRouter.post(
       const membershipStatus =
         payment.booking.startDate > todayDate ? 'UPCOMING' : 'ACTIVE';
 
-      const receiptNumber = await prisma.$transaction(async (tx) => {
+      const {
+        recNo: receiptNumber,
+        confirmed,
+        outstandingBalancePaise,
+      } = await prisma.$transaction(async (tx) => {
         await lockAndVerifySeatAvailability(tx, {
           seatId: payment.booking.seatId,
           hallId: payment.booking.hallId,
@@ -3119,12 +3123,71 @@ adminOpsRouter.post(
           },
         });
 
+        const verifiedPayments = await tx.payment.findMany({
+          where: { bookingId: payment.bookingId, status: 'VERIFIED' },
+          select: { amountPaise: true },
+        });
+        const totalVerifiedPaise = verifiedPayments.reduce(
+          (sum, p) => sum + p.amountPaise,
+          0,
+        );
+        const outstandingBalancePaise = Math.max(
+          0,
+          payment.booking.totalPayablePaise - totalVerifiedPaise,
+        );
+        const isOutstandingDepositRemaining =
+          payment.booking.admissionType === 'OLD_ADMISSION' &&
+          payment.booking.depositVerificationStatus === 'REJECTED' &&
+          outstandingBalancePaise > 0;
+
+        if (isOutstandingDepositRemaining) {
+          await tx.booking.update({
+            where: { id: payment.bookingId },
+            data: {
+              bookingStatus: 'ADDITIONAL_INFO_REQUIRED',
+              paymentStatus: 'PROOF_SUBMITTED',
+              paidPaise: totalVerifiedPaise,
+              adminRemarks:
+                remarks ||
+                `Verified partial payment. Outstanding refundable deposit of ₹${(outstandingBalancePaise / 100).toLocaleString('en-IN')} is still required before confirmation.`,
+            },
+          });
+          await tx.auditLog.create({
+            data: {
+              actorUserId: req.authUser!.id,
+              targetUserId: payment.userId,
+              action: 'PAYMENT_VERIFIED_AWAITING_OUTSTANDING_DEPOSIT',
+              resourceType: 'Payment',
+              resourceId: paymentId,
+              metadata: {
+                bookingCode: payment.booking.bookingCode,
+                receiptNumber: recNo,
+                totalVerifiedPaise,
+                outstandingBalancePaise,
+              },
+            },
+          });
+          return { recNo, confirmed: false, outstandingBalancePaise };
+        }
+
         await tx.booking.update({
           where: { id: payment.bookingId },
           data: {
             bookingStatus: 'CONFIRMED',
             paymentStatus: 'VERIFIED',
-            paidPaise: payment.booking.totalPayablePaise,
+            paidPaise: Math.max(
+              payment.booking.totalPayablePaise,
+              totalVerifiedPaise,
+            ),
+            ...(payment.booking.admissionType === 'OLD_ADMISSION' &&
+            payment.booking.depositVerificationStatus === 'REJECTED'
+              ? {
+                  depositVerificationStatus: 'VERIFIED',
+                  verifiedDepositPaise: payment.booking.depositPaise,
+                  depositVerifiedAt: new Date(),
+                  depositVerifiedById: req.authUser!.id,
+                }
+              : {}),
             confirmedAt: new Date(),
             adminRemarks: remarks,
           },
@@ -3220,7 +3283,7 @@ adminOpsRouter.post(
           },
         });
 
-        return recNo;
+        return { recNo, confirmed: true, outstandingBalancePaise: 0 };
       });
 
       const snap = payment.booking.pricingSnapshot as Record<
@@ -3229,6 +3292,27 @@ adminOpsRouter.post(
       > | null;
       const isRenewal = Boolean(snap?.isRenewal);
       const amountDisplay = `₹${(payment.amountPaise / 100).toLocaleString('en-IN')}`;
+
+      if (!confirmed) {
+        await createNotification({
+          userId: payment.userId,
+          title: 'Payment Verified — Outstanding Deposit Required',
+          message: `Your payment of ${amountDisplay} (Receipt: ${receiptNumber}) for ${payment.booking.bookingCode} is verified. Please pay the remaining refundable deposit of ₹${(outstandingBalancePaise / 100).toLocaleString('en-IN')} to confirm your seat.`,
+          type: 'ADDITIONAL_INFO_REQUIRED',
+          linkUrl: '/student/bookings',
+          bookingId: payment.bookingId,
+          paymentId: payment.id,
+          eventKey: `payment-verified-awaiting-deposit:${payment.id}`,
+        });
+
+        return res.json({
+          success: true,
+          receiptNumber,
+          message:
+            'Payment verified. Booking remains pending until the outstanding refundable deposit is paid and verified.',
+        });
+      }
+
       await createNotification({
         userId: payment.userId,
         title: isRenewal
