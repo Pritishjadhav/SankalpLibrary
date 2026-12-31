@@ -112,11 +112,23 @@ enum CancellationRequestStatus {
   REJECTED
 }
 
+enum AdmissionType {
+  NEW_ADMISSION
+  OLD_ADMISSION
+}
+
+enum DepositVerificationStatus {
+  NOT_APPLICABLE
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
 model User {
   id                  String               @id @default(cuid())
   studentRegId        String?              @unique
   fullName            String
-  email               String               @unique
+  email               String
   passwordHash        String
   role                Role                 @default(STUDENT)
   isPrimaryAdmin      Boolean              @default(false)
@@ -154,6 +166,7 @@ model User {
   notifications       Notification[]
   updatedSettings     PaymentSettings[]
 
+  @@index([email])
   @@index([role, createdAt])
   @@index([role, isActive])
 }
@@ -445,12 +458,20 @@ model Booking {
   endDate            DateTime
   bookingStatus      BookingStatus  @default(CHECKOUT_HOLD)
   paymentStatus      PaymentStatus  @default(UNPAID)
-  baseFeePaise       Int
-  depositPaise       Int            @default(0)
-  discountPaise      Int            @default(0)
-  extraChargesPaise  Int            @default(0)
-  totalPayablePaise  Int
-  paidPaise          Int            @default(0)
+  baseFeePaise              Int
+  depositPaise              Int                       @default(0)
+  discountPaise             Int                       @default(0)
+  extraChargesPaise         Int                       @default(0)
+  totalPayablePaise         Int
+  paidPaise                 Int                       @default(0)
+  admissionType             AdmissionType             @default(NEW_ADMISSION)
+  depositVerificationStatus DepositVerificationStatus @default(NOT_APPLICABLE)
+  verifiedDepositPaise      Int                       @default(0)
+  depositVerifiedAt         DateTime?
+  depositVerifiedById       String?
+  depositVerificationNote   String?
+  depositPaidMethod         String?
+  depositPaidDate           DateTime?
   isOfflineBooking   Boolean        @default(false)
   createdByAdminId   String?
   createdByAdmin     User?          @relation("AdminCreatedBookings", fields: [createdByAdminId], references: [id], onDelete: SetNull)

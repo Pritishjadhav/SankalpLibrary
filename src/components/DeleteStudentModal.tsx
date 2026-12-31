@@ -22,6 +22,8 @@ interface DeletePreview {
   pendingPaymentsCount: number;
   pendingPaymentsPaise: number;
   heldDepositsPaise: number;
+  canDelete?: boolean;
+  blockingReasons?: string[];
 }
 
 interface DeleteStudentModalProps {
@@ -252,11 +254,24 @@ export function DeleteStudentModal({
               <div className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3.5 text-[#991B1B]">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#DC2626]" />
                 <p className="leading-relaxed font-medium">
-                  Are you sure you want to delete this student&apos;s account?
-                  This action will revoke the student&apos;s access to Sankalp
-                  Library.
+                  Deleting this student account will immediately revoke their
+                  login access. The student must register again before logging
+                  in. Historical payment and deposit records will be preserved.
                 </p>
               </div>
+
+              {preview?.blockingReasons && preview.blockingReasons.length > 0 ? (
+                <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3.5 text-xs text-[#92400E]">
+                  <p className="font-bold">
+                    Resolve the following before deleting this account:
+                  </p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    {preview.blockingReasons.map((reasonItem) => (
+                      <li key={reasonItem}>{reasonItem}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
 
               {/* Reason + DELETE Confirmation */}
               <div className="space-y-3">
@@ -314,6 +329,7 @@ export function DeleteStudentModal({
                 disabled={
                   loadingPreview ||
                   submitting ||
+                  preview?.canDelete === false ||
                   confirmation.trim() !== 'DELETE'
                 }
                 onClick={() => void handleConfirmDelete()}
@@ -324,7 +340,7 @@ export function DeleteStudentModal({
                 ) : (
                   <Trash2 className="h-3.5 w-3.5" />
                 )}
-                <span>Confirm Delete</span>
+                <span>Delete Student</span>
               </button>
             </div>
           </motion.div>

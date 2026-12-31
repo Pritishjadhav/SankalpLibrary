@@ -551,24 +551,30 @@ async function main() {
     type: argon2.argon2id,
   });
 
-  const adminUser = await prisma.user.upsert({
-    where: { email: adminEmail },
-    update: {
-      role: 'ADMIN',
-      isPrimaryAdmin: true,
-      isActive: true,
-      fullName: adminName,
-      passwordHash,
-    },
-    create: {
-      email: adminEmail,
-      fullName: adminName,
-      passwordHash,
-      role: 'ADMIN',
-      isPrimaryAdmin: true,
-      isActive: true,
-    },
+  const existingAdmin = await prisma.user.findFirst({
+    where: { email: adminEmail, deletedAt: null },
   });
+  const adminUser = existingAdmin
+    ? await prisma.user.update({
+        where: { id: existingAdmin.id },
+        data: {
+          role: 'ADMIN',
+          isPrimaryAdmin: true,
+          isActive: true,
+          fullName: adminName,
+          passwordHash,
+        },
+      })
+    : await prisma.user.create({
+        data: {
+          email: adminEmail,
+          fullName: adminName,
+          passwordHash,
+          role: 'ADMIN',
+          isPrimaryAdmin: true,
+          isActive: true,
+        },
+      });
 
   await prisma.adminPermission.upsert({
     where: { userId: adminUser.id },

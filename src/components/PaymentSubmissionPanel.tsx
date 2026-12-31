@@ -22,6 +22,8 @@ export interface PaymentBreakdown {
   extraChargesPaise?: number;
   depositPaise?: number;
   discountPaise?: number;
+  admissionType?: 'OLD_ADMISSION' | 'NEW_ADMISSION';
+  depositVerificationStatus?: string;
 }
 
 interface PaymentSubmissionPanelProps {
@@ -456,11 +458,29 @@ export function PaymentSubmissionPanel({
                       </td>
                     </tr>
                   ) : null}
-                  {(breakdown.depositPaise ?? 0) > 0 ? (
+                  {(breakdown.depositPaise ?? 0) > 0 &&
+                  breakdown.admissionType !== 'OLD_ADMISSION' ? (
                     <tr>
                       <td className="px-4 py-2.5">Refundable Deposit</td>
                       <td className="px-4 py-2.5 text-right font-medium">
                         {fmtInr(breakdown.depositPaise ?? 0)}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {breakdown.admissionType === 'OLD_ADMISSION' ? (
+                    <tr className="bg-[#EFF6FF]/70 text-[#1E40AF]">
+                      <td colSpan={2} className="px-4 py-2 text-[11px] font-medium">
+                        Admission Type: Old Admission — Refundable deposit
+                        already paid (subject to admin verification).
+                      </td>
+                    </tr>
+                  ) : breakdown.admissionType === 'NEW_ADMISSION' ? (
+                    <tr>
+                      <td className="px-4 py-2.5 text-[#64748B]">
+                        Admission Type
+                      </td>
+                      <td className="px-4 py-2.5 text-right font-medium text-[#29384C]">
+                        New Admission
                       </td>
                     </tr>
                   ) : null}

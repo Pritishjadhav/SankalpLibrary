@@ -51,7 +51,9 @@ authRouter.post(
     const { fullName, email, password } = parsed.data;
 
     try {
-      const existing = await prisma.user.findUnique({ where: { email } });
+      const existing = await prisma.user.findFirst({
+        where: { email, deletedAt: null },
+      });
       if (existing) {
         return res.status(409).json({
           success: false,
@@ -132,11 +134,36 @@ authRouter.post(
     const { email, password, rememberMe } = parsed.data;
 
     try {
-      const user = await prisma.user.findUnique({
-        where: { email },
+      const user = await prisma.user.findFirst({
+        where: { email, deletedAt: null },
+        orderBy: { createdAt: 'desc' },
       });
 
-      if (!user || user.role !== expectedRole) {
+      if (!user) {
+        if (expectedRole === 'STUDENT') {
+          const deletedStudent = await prisma.user.findFirst({
+            where: { email, role: 'STUDENT', deletedAt: { not: null } },
+            orderBy: { deletedAt: 'desc' },
+          });
+          if (
+            deletedStudent &&
+            (await verifyPassword(deletedStudent.passwordHash, password))
+          ) {
+            return res.status(403).json({
+              success: false,
+              code: 'ACCOUNT_DELETED',
+              message:
+                'Your account is no longer active. Please register again to continue.',
+            });
+          }
+        }
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid email address or password.',
+        });
+      }
+
+      if (user.role !== expectedRole) {
         return res.status(401).json({
           success: false,
           message: 'Invalid email address or password.',
@@ -359,7 +386,9 @@ authRouter.post(
       'If an account exists for that email address, a password reset link has been sent.';
 
     try {
-      const user = await prisma.user.findUnique({ where: { email } });
+      const user = await prisma.user.findFirst({
+        where: { email, deletedAt: null, isActive: true },
+      });
       if (!user) {
         return res.status(200).json({
           success: true,
@@ -431,9 +460,20 @@ authRouter.post(
       const tokenHash = hashToken(token);
       const record = await prisma.passwordResetToken.findUnique({
         where: { tokenHash },
+        include: {
+          user: {
+            select: { deletedAt: true, isActive: true },
+          },
+        },
       });
 
-      if (!record || record.usedAt || record.expiresAt < new Date()) {
+      if (
+        !record ||
+        record.usedAt ||
+        record.expiresAt < new Date() ||
+        record.user.deletedAt !== null ||
+        !record.user.isActive
+      ) {
         return res.status(400).json({
           success: false,
           message:

@@ -2827,6 +2827,209 @@ adminOpsRouter.get(
   },
 );
 
+const verifyDepositSchema = z.object({
+  status: z.enum(['VERIFIED', 'REJECTED']),
+  amountPaise: z.number().int().min(0).optional(),
+  paymentDate: z.string().optional(),
+  paymentMethod: z.enum(['CASH', 'UPI_QR', 'BANK_TRANSFER', 'OTHER']).optional(),
+  remarks: z.string().trim().max(400).optional(),
+});
+
+adminOpsRouter.post(
+  '/bookings/:bookingId/verify-deposit',
+  async (req: Request, res: Response) => {
+    try {
+      if (
+        !(await hasAdminPermission(req, 'verifyPayments')) &&
+        !(await hasAdminPermission(req, 'manageBookings'))
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: 'Missing permission to verify refundable deposits.',
+        });
+      }
+
+      const parsed = verifyDepositSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid deposit verification details.',
+        });
+      }
+
+      const booking = await prisma.booking.findUnique({
+        where: { id: String(req.params.bookingId) },
+        include: {
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          plan: { select: { depositPaise: true } },
+        },
+      });
+      if (!booking) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Booking not found.' });
+      }
+      if (booking.admissionType !== 'OLD_ADMISSION') {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Offline deposit verification is only applicable to Old Admission bookings.',
+        });
+      }
+
+      const now = new Date();
+      const { status, amountPaise, paymentDate, paymentMethod, remarks } =
+        parsed.data;
+
+      if (status === 'VERIFIED') {
+        const settings = await prisma.paymentSettings.findUnique({
+          where: { id: 'default' },
+        });
+        const verifiedPaise =
+          amountPaise && amountPaise > 0
+            ? amountPaise
+            : booking.plan.depositPaise > 0
+              ? booking.plan.depositPaise
+              : (settings?.globalDepositPaise ?? 0);
+
+        await prisma.$transaction(async (tx) => {
+          await tx.booking.update({
+            where: { id: booking.id },
+            data: {
+              depositVerificationStatus: 'VERIFIED',
+              verifiedDepositPaise: verifiedPaise,
+              depositVerifiedAt: now,
+              depositVerifiedById: req.authUser!.id,
+              depositVerificationNote: remarks ?? null,
+              depositPaidMethod: paymentMethod ?? 'CASH',
+              depositPaidDate: paymentDate ? new Date(paymentDate) : null,
+            },
+          });
+
+          const existingDeposit = await tx.depositTransaction.findFirst({
+            where: { bookingId: booking.id, status: 'COLLECTED' },
+          });
+          if (!existingDeposit && verifiedPaise > 0) {
+            await tx.depositTransaction.create({
+              data: {
+                userId: booking.studentId,
+                bookingId: booking.id,
+                amountPaise: verifiedPaise,
+                status: 'COLLECTED',
+                collectedAt: paymentDate ? new Date(paymentDate) : now,
+                processedById: req.authUser!.id,
+                remarks:
+                  remarks ||
+                  `Verified offline deposit (${paymentMethod ?? 'CASH'}) for Old Admission`,
+              },
+            });
+          }
+
+          await tx.auditLog.create({
+            data: {
+              actorUserId: req.authUser!.id,
+              targetUserId: booking.studentId,
+              action: 'ADMIN_OFFLINE_DEPOSIT_VERIFIED',
+              resourceType: 'Booking',
+              resourceId: booking.id,
+              metadata: {
+                bookingCode: booking.bookingCode,
+                verifiedPaise,
+                paymentMethod: paymentMethod ?? 'CASH',
+                paymentDate: paymentDate ?? null,
+                remarks: remarks ?? null,
+              },
+            },
+          });
+        });
+
+        await createNotification({
+          userId: booking.studentId,
+          title: 'Previous Refundable Deposit Verified',
+          message: `Your previous refundable deposit for ${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) has been verified by the administrator.`,
+          type: 'PAYMENT_VERIFIED',
+          linkUrl: '/student/bookings',
+          bookingId: booking.id,
+          eventKey: `deposit-verified:${booking.id}`,
+        });
+
+        return res.json({
+          success: true,
+          message: 'Previous refundable deposit verified successfully.',
+        });
+      }
+
+      // REJECTED: request outstanding refundable deposit from student
+      const settings = await prisma.paymentSettings.findUnique({
+        where: { id: 'default' },
+      });
+      const requiredDepositPaise =
+        amountPaise && amountPaise > 0
+          ? amountPaise
+          : booking.plan.depositPaise > 0
+            ? booking.plan.depositPaise
+            : (settings?.globalDepositPaise ?? 0);
+
+      await prisma.$transaction([
+        prisma.booking.update({
+          where: { id: booking.id },
+          data: {
+            depositVerificationStatus: 'REJECTED',
+            depositVerifiedAt: now,
+            depositVerifiedById: req.authUser!.id,
+            depositVerificationNote: remarks ?? null,
+            depositPaise: requiredDepositPaise,
+            totalPayablePaise: Math.max(
+              0,
+              booking.baseFeePaise +
+                booking.extraChargesPaise +
+                requiredDepositPaise -
+                booking.discountPaise,
+            ),
+          },
+        }),
+        prisma.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: booking.studentId,
+            action: 'ADMIN_OFFLINE_DEPOSIT_REJECTED',
+            resourceType: 'Booking',
+            resourceId: booking.id,
+            metadata: {
+              bookingCode: booking.bookingCode,
+              requiredDepositPaise,
+              remarks: remarks ?? null,
+            },
+          },
+        }),
+      ]);
+
+      await createNotification({
+        userId: booking.studentId,
+        title: 'Refundable Deposit Payment Required',
+        message: `Your previous offline deposit could not be verified for ${booking.bookingCode}. Please pay the refundable deposit of ₹${(requiredDepositPaise / 100).toLocaleString('en-IN')}${remarks ? `. Note: ${remarks}` : '.'}`,
+        type: 'ADDITIONAL_INFO_REQUIRED',
+        linkUrl: '/student/bookings',
+        bookingId: booking.id,
+        eventKey: `deposit-rejected:${booking.id}:${now.getTime()}`,
+      });
+
+      return res.json({
+        success: true,
+        message:
+          'Offline deposit marked as unverified and student notified of the required deposit.',
+      });
+    } catch (err) {
+      console.error('[Admin Verify Deposit] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to update deposit verification.',
+      });
+    }
+  },
+);
+
 adminOpsRouter.post(
   '/payments/:paymentId/verify',
   async (req: Request, res: Response) => {
@@ -2861,6 +3064,16 @@ adminOpsRouter.post(
         return res
           .status(409)
           .json({ success: false, message: 'Payment is already verified.' });
+      }
+      if (
+        payment.booking.admissionType === 'OLD_ADMISSION' &&
+        payment.booking.depositVerificationStatus !== 'VERIFIED'
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Please verify the student’s previous refundable deposit (Old Admission) before confirming this booking.',
+        });
       }
 
       if (payment.transactionRef) {

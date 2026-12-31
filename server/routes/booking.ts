@@ -228,6 +228,8 @@ bookingRouter.get('/halls', async (req, res) => {
       success: true,
       eligibility: {
         profileComplete,
+        completionPercentage:
+          student?.studentProfile?.completionPercentage ?? 0,
         missingFields,
         gender: student?.studentProfile?.gender ?? null,
       },
@@ -397,6 +399,7 @@ const previewSchema = z.object({
   timeSlotId: z.string().min(1),
   planId: z.string().min(1),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  admissionType: z.enum(['OLD_ADMISSION', 'NEW_ADMISSION']),
   carryForwardDeposit: z.boolean().optional().default(false),
 });
 
@@ -405,14 +408,41 @@ bookingRouter.post('/preview', async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({
       success: false,
-      message: 'Please select hall, seat, time slot, plan, and start date.',
+      message:
+        'Please select hall, seat, time slot, plan, admission type, and start date.',
     });
   }
 
   try {
     const userId = req.authUser!.id;
-    const { hallId, timeSlotId, planId, startDate: startStr, carryForwardDeposit } =
-      parsed.data;
+    const {
+      hallId,
+      timeSlotId,
+      planId,
+      startDate: startStr,
+      admissionType,
+      carryForwardDeposit,
+    } = parsed.data;
+
+    const student = await prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        studentProfile: true,
+        documents: { select: { kind: true } },
+      },
+    });
+    if (!student?.studentProfile?.isComplete) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please complete your profile 100% before booking a seat.',
+        completionPercentage:
+          student?.studentProfile?.completionPercentage ?? 0,
+        missingFields: getMissingProfileFields(
+          student?.studentProfile ?? null,
+          student?.documents ?? [],
+        ),
+      });
+    }
 
     let carryForwardPaise = 0;
 
@@ -433,6 +463,8 @@ bookingRouter.post('/preview', async (req, res) => {
       hallId,
       timeSlotId,
       carryForwardDepositPaise: carryForwardPaise,
+      admissionType,
+      studentId: userId,
     });
 
     const billing = computeCalendarBilling({
@@ -453,6 +485,13 @@ bookingRouter.post('/preview', async (req, res) => {
       });
     }
 
+    const depositVerificationStatus =
+      admissionType === 'OLD_ADMISSION'
+        ? pricing.heldDepositPaise > 0
+          ? 'VERIFIED'
+          : 'PENDING'
+        : 'NOT_APPLICABLE';
+
     const qrUrl =
       pricing.settings?.qrStorageKey && pricing.settings?.qrMimeType
         ? await getSignedObjectUrl(
@@ -471,6 +510,8 @@ bookingRouter.post('/preview', async (req, res) => {
         durationValue: pricing.plan.durationValue,
         durationUnit: pricing.plan.durationUnit,
         planName: pricing.plan.name,
+        admissionType,
+        depositVerificationStatus,
         extraDays: billing.extraDays,
         extraDayRatePaise: billing.extraDayRatePaise,
         extraChargesPaise: billing.extraChargesPaise,
@@ -520,6 +561,7 @@ bookingRouter.post('/hold', async (req, res) => {
     timeSlotId,
     planId,
     startDate: startStr,
+    admissionType,
     carryForwardDeposit,
     idempotencyKey,
   } = parsed.data;
@@ -608,7 +650,16 @@ bookingRouter.post('/hold', async (req, res) => {
       hallId,
       timeSlotId,
       carryForwardDepositPaise: carryForwardPaise,
+      admissionType,
+      studentId: userId,
     });
+
+    const depositVerificationStatus =
+      admissionType === 'OLD_ADMISSION'
+        ? pricing.heldDepositPaise > 0
+          ? 'VERIFIED'
+          : 'PENDING'
+        : 'NOT_APPLICABLE';
 
     const billing = computeCalendarBilling({
       startDateIso: startStr,
@@ -659,11 +710,19 @@ bookingRouter.post('/hold', async (req, res) => {
           discountPaise: billing.discountPaise,
           extraChargesPaise: billing.extraChargesPaise,
           totalPayablePaise: billing.totalPayablePaise,
+          admissionType,
+          depositVerificationStatus,
+          verifiedDepositPaise:
+            depositVerificationStatus === 'VERIFIED'
+              ? pricing.heldDepositPaise
+              : 0,
           holdExpiresAt,
           pricingSnapshot: {
             planName: pricing.plan.name,
             durationValue: pricing.plan.durationValue,
             durationUnit: pricing.plan.durationUnit,
+            admissionType,
+            depositVerificationStatus,
             planStartDate: billing.planStartDate,
             extraDays: billing.extraDays,
             extraDayRatePaise: billing.extraDayRatePaise,
@@ -1065,6 +1124,8 @@ bookingRouter.get('/active-hold', async (req, res) => {
         durationValue: hold.plan.durationValue,
         durationUnit: hold.plan.durationUnit,
         planName: hold.plan.name,
+        admissionType: hold.admissionType,
+        depositVerificationStatus: hold.depositVerificationStatus,
         extraDays: typeof snap.extraDays === 'number' ? snap.extraDays : 0,
         extraDayRatePaise:
           typeof snap.extraDayRatePaise === 'number'

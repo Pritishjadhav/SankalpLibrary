@@ -108,6 +108,8 @@ interface PreviewSummary {
   durationValue: number;
   durationUnit: string;
   planName: string;
+  admissionType?: 'OLD_ADMISSION' | 'NEW_ADMISSION';
+  depositVerificationStatus?: string;
   extraDays: number;
   extraDayRatePaise: number;
   extraChargesPaise: number;
@@ -149,9 +151,15 @@ export default function BookSeatPage() {
 
   const [eligibility, setEligibility] = useState<{
     profileComplete: boolean;
+    completionPercentage: number;
     missingFields: string[];
     gender: string | null;
-  }>({ profileComplete: false, missingFields: [], gender: null });
+  }>({
+    profileComplete: false,
+    completionPercentage: 0,
+    missingFields: [],
+    gender: null,
+  });
 
   const [halls, setHalls] = useState<HallCard[]>([]);
   const [plans, setPlans] = useState<PlanOption[]>([]);
@@ -163,6 +171,9 @@ export default function BookSeatPage() {
   const [selectedSeatId, setSelectedSeatId] = useState<string>('');
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
+  const [admissionType, setAdmissionType] = useState<
+    'OLD_ADMISSION' | 'NEW_ADMISSION' | ''
+  >('');
   const [startDate, setStartDate] = useState<string>('');
   const [carryForwardDeposit, setCarryForwardDeposit] = useState<boolean>(isRenewMode);
 
@@ -185,6 +196,7 @@ export default function BookSeatPage() {
           success: boolean;
           eligibility: {
             profileComplete: boolean;
+            completionPercentage?: number;
             missingFields: string[];
             gender: string | null;
           };
@@ -201,7 +213,10 @@ export default function BookSeatPage() {
           summary: null,
         })),
       ]);
-      setEligibility(res.eligibility);
+      setEligibility({
+        ...res.eligibility,
+        completionPercentage: res.eligibility.completionPercentage ?? 0,
+      });
       setHalls(res.halls);
       setPlans(res.plans);
       if (res.plans.length > 0 && !selectedPlanId) {
@@ -279,6 +294,7 @@ export default function BookSeatPage() {
       !selectedSeatId ||
       !selectedSlotId ||
       !selectedPlanId ||
+      !admissionType ||
       !startDate
     ) {
       setPreview(null);
@@ -300,6 +316,7 @@ export default function BookSeatPage() {
               seatId: selectedSeatId,
               timeSlotId: selectedSlotId,
               planId: selectedPlanId,
+              admissionType,
               startDate,
               carryForwardDeposit,
             }),
@@ -328,6 +345,7 @@ export default function BookSeatPage() {
     selectedSeatId,
     selectedSlotId,
     selectedPlanId,
+    admissionType,
     startDate,
     carryForwardDeposit,
   ]);
@@ -363,7 +381,14 @@ export default function BookSeatPage() {
   };
 
   const handleCreateHold = async () => {
-    if (!selectedHall || !selectedSeatId || !selectedSlotId || !selectedPlanId) {
+    if (
+      !selectedHall ||
+      !selectedSeatId ||
+      !selectedSlotId ||
+      !selectedPlanId ||
+      !admissionType ||
+      !startDate
+    ) {
       return;
     }
     setCreatingHold(true);
@@ -382,6 +407,7 @@ export default function BookSeatPage() {
             seatId: selectedSeatId,
             timeSlotId: selectedSlotId,
             planId: selectedPlanId,
+            admissionType,
             startDate,
             carryForwardDeposit,
             idempotencyKey,
@@ -424,12 +450,16 @@ export default function BookSeatPage() {
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#D97706]" />
                 <div>
-                  <h2 className="text-sm font-semibold text-[#92400E]">
-                    Complete Your Profile Before Booking
-                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-[#92400E]">
+                      Please complete your profile 100% before booking a seat.
+                    </h2>
+                    <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E]">
+                      {eligibility.completionPercentage}% Complete
+                    </span>
+                  </div>
                   <p className="mt-1 text-xs text-[#B45309]">
-                    Please complete all required profile sections before reserving
-                    a study hall seat. Missing:{' '}
+                    Incomplete mandatory fields:{' '}
                     <span className="font-semibold">
                       {eligibility.missingFields.join(', ')}
                     </span>
@@ -440,7 +470,7 @@ export default function BookSeatPage() {
                 to="/student/profile"
                 className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-[#D97706] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#B45309]"
               >
-                Complete Profile
+                Complete My Profile
                 <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
@@ -529,6 +559,9 @@ export default function BookSeatPage() {
                       extraChargesPaise: preview.extraChargesPaise,
                       depositPaise: preview.depositPaise,
                       discountPaise: preview.discountPaise,
+                      admissionType: preview.admissionType,
+                      depositVerificationStatus:
+                        preview.depositVerificationStatus,
                     }}
                     upiId={preview.paymentSettings.upiId}
                     recipientName={preview.paymentSettings.recipientName}
@@ -632,7 +665,12 @@ export default function BookSeatPage() {
                       </div>
                     </div>
                   ) : null}
-                  {preview.depositPaise > 0 ? (
+                  {preview.admissionType === 'OLD_ADMISSION' ? (
+                    <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-2.5 text-[11px] font-medium text-[#1E40AF]">
+                      Refundable deposit already paid — subject to admin
+                      verification.
+                    </div>
+                  ) : preview.depositPaise > 0 ? (
                     <div className="flex justify-between gap-3">
                       <dt className="text-[#64748B]">Refundable Deposit</dt>
                       <dd className="font-semibold text-[#29384C]">
@@ -777,6 +815,47 @@ export default function BookSeatPage() {
                     </div>
 
                     <div>
+                      <p className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Admission Type <span className="text-[#DC2626]">*</span>
+                      </p>
+                      <div className="grid gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setAdmissionType('OLD_ADMISSION')}
+                          className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                            admissionType === 'OLD_ADMISSION'
+                              ? 'border-[#477BC4] bg-[#EFF6FF] ring-2 ring-[#477BC4]/25'
+                              : 'border-[#E3EAF2] bg-white hover:bg-[#F4F8FF]/60'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#29384C]">
+                            Old Admission
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#64748B]">
+                            I am an existing student and have already paid my
+                            refundable deposit.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAdmissionType('NEW_ADMISSION')}
+                          className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                            admissionType === 'NEW_ADMISSION'
+                              ? 'border-[#477BC4] bg-[#EFF6FF] ring-2 ring-[#477BC4]/25'
+                              : 'border-[#E3EAF2] bg-white hover:bg-[#F4F8FF]/60'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#29384C]">
+                            New Admission
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-[#64748B]">
+                            I am a new student applying for admission.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
                       <label
                         htmlFor="membership-start-date"
                         className="mb-1.5 block text-xs font-semibold text-[#29384C]"
@@ -886,7 +965,12 @@ export default function BookSeatPage() {
                           </div>
                         </div>
                       ) : null}
-                      {preview.depositPaise > 0 ? (
+                      {preview.admissionType === 'OLD_ADMISSION' ? (
+                        <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-2.5 text-[11px] font-medium text-[#1E40AF]">
+                          Refundable deposit already paid — subject to admin
+                          verification.
+                        </div>
+                      ) : preview.depositPaise > 0 ? (
                         <div className="flex justify-between gap-2">
                           <span className="text-[#64748B]">
                             Refundable Deposit
@@ -926,6 +1010,7 @@ export default function BookSeatPage() {
                       !selectedSeatId ||
                       !selectedSlotId ||
                       !selectedPlanId ||
+                      !admissionType ||
                       !startDate ||
                       !preview ||
                       creatingHold

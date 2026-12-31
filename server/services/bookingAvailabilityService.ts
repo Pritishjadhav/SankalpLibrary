@@ -37,8 +37,10 @@ export async function resolvePlanPricing(params: {
   hallId: string;
   timeSlotId: string;
   carryForwardDepositPaise?: number;
+  admissionType?: 'OLD_ADMISSION' | 'NEW_ADMISSION';
+  studentId?: string;
 }) {
-  const [plan, settings, pricings] = await Promise.all([
+  const [plan, settings, pricings, heldDepositAgg] = await Promise.all([
     prisma.membershipPlan.findUnique({ where: { id: params.planId } }),
     prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
     prisma.planPricing.findMany({
@@ -47,6 +49,12 @@ export async function resolvePlanPricing(params: {
         isActive: true,
       },
     }),
+    params.studentId
+      ? prisma.depositTransaction.aggregate({
+          where: { userId: params.studentId, status: 'COLLECTED' },
+          _sum: { amountPaise: true },
+        })
+      : Promise.resolve({ _sum: { amountPaise: 0 } }),
   ]);
 
   if (!plan || !plan.isActive) {
@@ -79,11 +87,22 @@ export async function resolvePlanPricing(params: {
         ? plan.depositPaise
         : (settings?.globalDepositPaise ?? 0);
 
-  const carryForward = Math.min(
-    rawDepositPaise,
-    Math.max(0, params.carryForwardDepositPaise ?? 0),
-  );
-  const depositPaise = Math.max(0, rawDepositPaise - carryForward);
+  const heldDepositPaise = heldDepositAgg._sum.amountPaise ?? 0;
+  const effectiveCarryForward =
+    params.admissionType === 'OLD_ADMISSION'
+      ? rawDepositPaise
+      : Math.min(
+          rawDepositPaise,
+          Math.max(
+            0,
+            params.carryForwardDepositPaise ?? 0,
+            heldDepositPaise,
+          ),
+        );
+  const depositPaise =
+    params.admissionType === 'OLD_ADMISSION'
+      ? 0
+      : Math.max(0, rawDepositPaise - effectiveCarryForward);
   const discountPaise = Math.min(baseFeePaise, Math.max(0, plan.discountPaise));
   const totalPayablePaise = Math.max(
     0,
@@ -94,7 +113,10 @@ export async function resolvePlanPricing(params: {
     plan,
     baseFeePaise,
     depositPaise,
-    carryForwardAppliedPaise: carryForward,
+    rawDepositPaise,
+    heldDepositPaise,
+    carryForwardAppliedPaise:
+      params.admissionType === 'OLD_ADMISSION' ? 0 : effectiveCarryForward,
     discountPaise,
     totalPayablePaise,
     settings,

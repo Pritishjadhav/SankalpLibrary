@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
+import { OfflineDepositVerificationCard } from '../../components/OfflineDepositVerificationCard';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
 
@@ -17,6 +18,12 @@ interface BookingDetail {
   discountPaise: number;
   totalPayablePaise: number;
   paidPaise: number;
+  admissionType?: string;
+  depositVerificationStatus?: string;
+  verifiedDepositPaise?: number;
+  depositPaidMethod?: string | null;
+  depositPaidDate?: string | null;
+  depositVerificationNote?: string | null;
   student: {
     fullName: string;
     studentRegId: string | null;
@@ -43,14 +50,19 @@ export default function AdminBookingDetailPage() {
   const [booking, setBooking] = useState<BookingDetail | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const loadBooking = useCallback(() => {
     if (!id) return;
+    setLoading(true);
     void apiFetch<{ success: boolean; booking: BookingDetail }>(
       `/api/admin/ops/bookings/${id}`,
     )
       .then((res) => setBooking(res.booking))
       .finally(() => setLoading(false));
   }, [id]);
+
+  useEffect(() => {
+    loadBooking();
+  }, [loadBooking]);
 
   return (
     <DashboardLayout title="Booking Details" navItems={ADMIN_NAV_ITEMS}>
@@ -148,6 +160,19 @@ export default function AdminBookingDetailPage() {
                   </dd>
                 </div>
               </dl>
+
+              <div className="mt-4">
+                <OfflineDepositVerificationCard
+                  bookingId={booking.id}
+                  admissionType={booking.admissionType}
+                  depositVerificationStatus={booking.depositVerificationStatus}
+                  verifiedDepositPaise={booking.verifiedDepositPaise}
+                  depositPaidMethod={booking.depositPaidMethod}
+                  depositPaidDate={booking.depositPaidDate}
+                  depositVerificationNote={booking.depositVerificationNote}
+                  onUpdated={loadBooking}
+                />
+              </div>
 
               {booking.payments.length > 0 ? (
                 <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4">

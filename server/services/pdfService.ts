@@ -321,6 +321,7 @@ export async function generatePaymentReceiptPdfBuffer(
     ['Student Name', `${studentName} (${payment.user.studentRegId || '—'})`],
     ['Study Hall & Seat', `${payment.booking.hall.name} — Seat ${payment.booking.seat.seatNumber}`],
     ['Membership Plan', `${payment.booking.plan.name} (${formatDateIn(payment.booking.startDate)} to ${formatDateIn(payment.booking.endDate)})`],
+    ['Admission Type', payment.booking.admissionType === 'OLD_ADMISSION' ? 'Old Admission' : 'New Admission'],
     ['Payment Method & Ref', `${payment.method} — ${payment.transactionRef || 'N/A'}`],
     ['Payment Date', formatDateIn(payment.paymentDate)],
   ];
@@ -345,7 +346,13 @@ export async function generatePaymentReceiptPdfBuffer(
           ],
         ] as Array<[string, string, boolean?]>)
       : []),
-    ['Security Deposit', formatInr(payment.booking.depositPaise)],
+    [
+      'Security Deposit',
+      payment.booking.admissionType === 'OLD_ADMISSION' &&
+      payment.booking.depositPaise === 0
+        ? 'Already Paid (Verified Offline)'
+        : formatInr(payment.booking.depositPaise),
+    ],
     ['Discount Applied', `- ${formatInr(payment.booking.discountPaise)}`],
     ['Total Amount Paid', formatInr(payment.amountPaise), true],
   ];

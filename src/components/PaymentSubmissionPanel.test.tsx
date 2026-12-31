@@ -43,4 +43,35 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
       screen.getByRole('button', { name: /Download QR Code/i }),
     ).toBeInTheDocument();
   });
+
+  it('hides refundable deposit and shows verification notice for OLD_ADMISSION', () => {
+    render(
+      <PaymentSubmissionPanel
+        bookingId="bk-2"
+        bookingCode="SB-2027-0002"
+        totalPayablePaise={70000}
+        breakdown={{
+          baseFeePaise: 70000,
+          extraDays: 0,
+          extraDayRatePaise: 2333,
+          extraChargesPaise: 0,
+          depositPaise: 0,
+          admissionType: 'OLD_ADMISSION',
+          depositVerificationStatus: 'PENDING',
+        }}
+        upiId="sankalp@upi"
+        recipientName="Sankalp Abhyasika"
+        qrUrl="https://example.com/qr.png"
+        onSuccess={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /Admission Type: Old Admission — Refundable deposit already paid \(subject to admin verification\)\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Refundable Deposit')).not.toBeInTheDocument();
+    expect(screen.getAllByText('₹700.00').length).toBeGreaterThanOrEqual(2);
+  });
 });

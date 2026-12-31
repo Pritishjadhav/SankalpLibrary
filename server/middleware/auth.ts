@@ -51,6 +51,7 @@ export async function requireAuth(
             role: true,
             isPrimaryAdmin: true,
             isActive: true,
+            deletedAt: true,
             mustChangePassword: true,
             studentRegId: true,
           },
@@ -58,16 +59,24 @@ export async function requireAuth(
       },
     });
 
-    if (!session || session.expiresAt < new Date() || !session.user.isActive) {
+    if (
+      !session ||
+      session.expiresAt < new Date() ||
+      !session.user.isActive ||
+      session.user.deletedAt !== null
+    ) {
       if (session) {
         await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
       }
       res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
       return res.status(401).json({
         success: false,
-        message: !session?.user.isActive
-          ? 'Your account has been deactivated.'
-          : 'Your session has expired. Please sign in again.',
+        message:
+          session?.user.deletedAt !== null
+            ? 'Your account is no longer active. Please register again to continue.'
+            : !session?.user.isActive
+              ? 'Your account has been deactivated.'
+              : 'Your session has expired. Please sign in again.',
       });
     }
 

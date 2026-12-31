@@ -27,6 +27,7 @@ export default function StudentLoginPage() {
   const { refreshUser } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [accountDeleted, setAccountDeleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const successMessage = (
@@ -51,6 +52,7 @@ export default function StudentLoginPage() {
     if (submitting) return;
     setSubmitting(true);
     setServerError('');
+    setAccountDeleted(false);
 
     try {
       await apiFetch('/api/auth/login', {
@@ -60,11 +62,14 @@ export default function StudentLoginPage() {
       await refreshUser();
       navigate('/student/dashboard', { replace: true });
     } catch (err) {
-      setServerError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Invalid email address or password.',
-      );
+          : 'Invalid email address or password.';
+      setServerError(msg);
+      if (msg.toLowerCase().includes('no longer active')) {
+        setAccountDeleted(true);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -202,10 +207,20 @@ export default function StudentLoginPage() {
             {serverError ? (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
+                className="space-y-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{serverError}</span>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{serverError}</span>
+                </div>
+                {accountDeleted ? (
+                  <Link
+                    to="/student/signup"
+                    className="inline-flex items-center justify-center rounded-lg bg-[#477BC4] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#3A68A9]"
+                  >
+                    Register Again
+                  </Link>
+                ) : null}
               </div>
             ) : null}
 

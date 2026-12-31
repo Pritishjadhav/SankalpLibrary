@@ -428,8 +428,8 @@ studentRouter.put('/profile', async (req, res) => {
 
     // Check duplicate email if email is being updated
     if (data.email !== req.authUser!.email) {
-      const emailOwner = await prisma.user.findUnique({
-        where: { email: data.email },
+      const emailOwner = await prisma.user.findFirst({
+        where: { email: data.email, deletedAt: null },
       });
       if (emailOwner && emailOwner.id !== userId) {
         return res.status(409).json({

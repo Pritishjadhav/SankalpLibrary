@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
+import { OfflineDepositVerificationCard } from '../../components/OfflineDepositVerificationCard';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
 
@@ -48,6 +49,12 @@ interface PaymentApprovalDetail {
     baseFeePaise: number;
     depositPaise: number;
     totalPayablePaise: number;
+    admissionType?: string;
+    depositVerificationStatus?: string;
+    verifiedDepositPaise?: number;
+    depositPaidMethod?: string | null;
+    depositPaidDate?: string | null;
+    depositVerificationNote?: string | null;
     pricingSnapshot: { isRenewal?: boolean } | null;
     hall: { name: string; code: string };
     seat: { seatNumber: string };
@@ -336,6 +343,23 @@ export default function AdminPaymentApprovalDetailPage() {
                     </a>
                   </div>
                 ) : null}
+
+                <div className="mt-5">
+                  <OfflineDepositVerificationCard
+                    bookingId={payment.booking.id}
+                    admissionType={payment.booking.admissionType}
+                    depositVerificationStatus={
+                      payment.booking.depositVerificationStatus
+                    }
+                    verifiedDepositPaise={payment.booking.verifiedDepositPaise}
+                    depositPaidMethod={payment.booking.depositPaidMethod}
+                    depositPaidDate={payment.booking.depositPaidDate}
+                    depositVerificationNote={
+                      payment.booking.depositVerificationNote
+                    }
+                    onUpdated={loadDetail}
+                  />
+                </div>
 
                 {isPending ? (
                   <div className="mt-6 flex flex-wrap gap-3 border-t border-[#E3EAF2] pt-5">

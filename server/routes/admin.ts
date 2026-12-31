@@ -334,8 +334,8 @@ adminRouter.post('/admins', requirePrimaryAdmin, async (req, res) => {
   const { email } = parsed.data;
 
   try {
-    const existing = await prisma.user.findUnique({
-      where: { email },
+    const existing = await prisma.user.findFirst({
+      where: { email, deletedAt: null },
       select: { id: true, role: true },
     });
 
@@ -1163,6 +1163,23 @@ adminRouter.get('/students/:id/delete-preview', async (req, res) => {
       0,
     );
 
+    const blockingReasons: string[] = [];
+    if (activeMembership) {
+      blockingReasons.push(
+        `Active membership (${activeMembership.plan.name}) must be cancelled or completed first.`,
+      );
+    }
+    if (student.payments.length > 0) {
+      blockingReasons.push(
+        `${student.payments.length} pending payment(s) must be resolved before deletion.`,
+      );
+    }
+    if (heldDepositsPaise > 0) {
+      blockingReasons.push(
+        `Held refundable deposit of ₹${(heldDepositsPaise / 100).toLocaleString('en-IN')} must be refunded or settled first.`,
+      );
+    }
+
     return res.json({
       success: true,
       preview: {
@@ -1182,6 +1199,8 @@ adminRouter.get('/students/:id/delete-preview', async (req, res) => {
         pendingPaymentsCount: student.payments.length,
         pendingPaymentsPaise,
         heldDepositsPaise,
+        canDelete: blockingReasons.length === 0,
+        blockingReasons,
       },
     });
   } catch (err) {
@@ -1223,6 +1242,22 @@ adminRouter.delete('/students/:id', async (req, res) => {
         email: true,
         studentRegId: true,
         deletedAt: true,
+        memberships: {
+          where: { status: { in: ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'] } },
+          select: { id: true, status: true },
+          take: 1,
+        },
+        payments: {
+          where: {
+            status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
+          },
+          select: { id: true },
+          take: 1,
+        },
+        depositTransactions: {
+          where: { status: 'COLLECTED' },
+          select: { amountPaise: true },
+        },
       },
     });
 
@@ -1233,8 +1268,30 @@ adminRouter.delete('/students/:id', async (req, res) => {
       });
     }
 
+    const heldDepositPaise = target.depositTransactions.reduce(
+      (s, d) => s + d.amountPaise,
+      0,
+    );
+    if (
+      target.memberships.length > 0 ||
+      target.payments.length > 0 ||
+      heldDepositPaise > 0
+    ) {
+      return res.status(409).json({
+        success: false,
+        message:
+          'Resolve active memberships, pending payment verifications, and held refundable deposits before deleting this student account.',
+      });
+    }
+
+    const deletedAtIst = new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+    }).format(now);
+
     await prisma.$transaction(async (tx) => {
-      // 1. Soft-delete user & revoke login access
+      // 1. Soft-delete user & revoke login access (preserving all historical financial records)
       await tx.user.update({
         where: { id: target.id },
         data: {
@@ -1245,88 +1302,39 @@ adminRouter.delete('/students/:id', async (req, res) => {
         },
       });
 
-      // 2. Invalidate all active sessions
+      // 2. Invalidate all active sessions & password reset tokens
       await tx.session.deleteMany({
         where: { userId: target.id },
       });
+      await tx.passwordResetToken.deleteMany({
+        where: { userId: target.id },
+      });
 
-      // 3. Cancel active & pending bookings
-      const activeBookings = await tx.booking.findMany({
+      // 3. Release any temporary unpaid checkout holds without cancelling historical paid records
+      const holdBookings = await tx.booking.findMany({
         where: {
           studentId: target.id,
-          bookingStatus: {
-            in: [
-              'DRAFT',
-              'CHECKOUT_HOLD',
-              'PAYMENT_UNDER_REVIEW',
-              'ADDITIONAL_INFO_REQUIRED',
-              'CONFIRMED',
-            ],
-          },
+          bookingStatus: { in: ['DRAFT', 'CHECKOUT_HOLD'] },
         },
         select: { id: true },
       });
-
-      const activeBookingIds = activeBookings.map((b) => b.id);
-      if (activeBookingIds.length > 0) {
+      const holdBookingIds = holdBookings.map((b) => b.id);
+      if (holdBookingIds.length > 0) {
         await tx.booking.updateMany({
-          where: { id: { in: activeBookingIds } },
+          where: { id: { in: holdBookingIds } },
           data: {
             bookingStatus: 'CANCELLED',
             cancelledAt: now,
             cancellationReason: `Student account deleted: ${reason}`,
           },
         });
-
-        // 4. Release allocated & reserved cabins immediately
         await tx.seatReservation.updateMany({
-          where: { bookingId: { in: activeBookingIds }, status: 'ACTIVE' },
+          where: { bookingId: { in: holdBookingIds }, status: 'ACTIVE' },
           data: { status: 'RELEASED', releasedAt: now },
         });
       }
 
-      // Also release any stray active reservations for this student's bookings
-      await tx.seatReservation.updateMany({
-        where: {
-          booking: { studentId: target.id },
-          status: 'ACTIVE',
-        },
-        data: { status: 'RELEASED', releasedAt: now },
-      });
-
-      // 5. Terminate active/expiring/upcoming memberships
-      await tx.membership.updateMany({
-        where: {
-          userId: target.id,
-          status: { in: ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'] },
-        },
-        data: { status: 'CANCELLED' },
-      });
-
-      // 6. Reject unverified pending payments & flag collected deposits for refund
-      await tx.payment.updateMany({
-        where: {
-          userId: target.id,
-          status: { in: ['UNPAID', 'PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
-        },
-        data: {
-          status: 'REJECTED',
-          remarks: `Student account deleted: ${reason}`,
-        },
-      });
-
-      await tx.depositTransaction.updateMany({
-        where: {
-          userId: target.id,
-          status: 'COLLECTED',
-        },
-        data: {
-          status: 'REFUND_PENDING',
-          remarks: `Flagged on student account deletion: ${reason}`,
-        },
-      });
-
-      // 7. Record AuditLog
+      // 4. Record AuditLog with IST timestamp, membership, and deposit snapshot
       await tx.auditLog.create({
         data: {
           actorUserId: req.authUser!.id,
@@ -1335,10 +1343,14 @@ adminRouter.delete('/students/:id', async (req, res) => {
           resourceType: 'User',
           resourceId: target.id,
           metadata: {
+            deletedStudentName: target.fullName,
             studentRegId: target.studentRegId,
             email: target.email,
             reason,
+            membershipStatusAtDeletion: 'NONE',
+            depositBalancePaiseAtDeletion: heldDepositPaise,
             deletedAt: now.toISOString(),
+            deletedAtIst,
           },
           ipAddress: req.ip ?? null,
         },
