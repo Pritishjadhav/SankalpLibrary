@@ -22,10 +22,10 @@ export function createRateLimiter(options: RateLimiterOptions) {
     }
 
     const clientIp =
-      req.ip ||
       (typeof req.headers['cf-connecting-ip'] === 'string'
         ? req.headers['cf-connecting-ip']
         : undefined) ||
+      req.ip ||
       'unknown';
 
     const existing = hits.get(clientIp);

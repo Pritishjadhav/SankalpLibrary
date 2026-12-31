@@ -36,8 +36,8 @@
   },
   "vars": {
     "NODE_ENV": "production",
-    "APP_URL": "https://sankalp-abhyasika.sankalp-library.workers.dev",
-    "ALLOWED_ORIGIN": "https://sankalpabhyasika.vision-academy.in,https://sankalp-abhyasika-web.pages.dev,https://sankalp-abhyasika.sankalp-library.workers.dev",
+    "APP_URL": "https://sankalpabhyasika.vision-academy.in",
+    "ALLOWED_ORIGIN": "https://sankalpabhyasika.vision-academy.in,https://www.sankalpabhyasika.vision-academy.in,https://sankalp-abhyasika-web.pages.dev,https://sankalp-abhyasika.sankalp-library.workers.dev",
     "PRIMARY_ADMIN_EMAIL": "sankalpabhyasika25@gmail.com",
     "ADMIN_EMAIL": "sankalpabhyasika25@gmail.com",
     "ENQUIRY_RECIPIENT_EMAIL": "sankalpabhyasika25@gmail.com",

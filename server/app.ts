@@ -56,5 +56,21 @@ export function createApp() {
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/files', filesRouter);
 
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction,
+    ) => {
+      console.error('[Express Error]:', err);
+      if (res.headersSent) return;
+      res.status(500).json({
+        success: false,
+        message: 'Internal server error. Please try again.',
+      });
+    },
+  );
+
   return app;
 }

@@ -13,13 +13,17 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, type FieldErrors, useForm } from 'react-hook-form';
 import { CustomSelect } from '../../components/CustomSelect';
 import { DateOfBirthPicker } from '../../components/DateOfBirthPicker';
 import {
   DocumentPreviewModal,
   type PreviewDocumentState,
 } from '../../components/DocumentPreviewModal';
+import {
+  ProfileStatusModal,
+  type ProfileModalState,
+} from '../../components/ProfileStatusModal';
 import { UserAvatar } from '../../components/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
@@ -32,7 +36,7 @@ import {
   studentProfileSchema,
 } from '../../schemas/studentProfileSchema';
 import type { StudentProfileInput } from '../../schemas/studentProfileSchema';
-import { apiFetch } from '../../services/apiClient';
+import { type ApiError, apiFetch } from '../../services/apiClient';
 import { cn } from '../../utils/cn';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
@@ -114,6 +118,7 @@ export default function StudentProfilePage() {
     Record<'PHOTO' | 'ID_FRONT' | 'ID_BACK', number | null>
   >({ PHOTO: null, ID_FRONT: null, ID_BACK: null });
   const [uploadError, setUploadError] = useState('');
+  const [modalState, setModalState] = useState<ProfileModalState | null>(null);
   const [submitState, setSubmitState] = useState<
     | { status: 'idle' }
     | { status: 'submitting' }
@@ -132,6 +137,7 @@ export default function StudentProfilePage() {
   } = useForm<StudentProfileInput>({
     resolver: zodResolver(studentProfileSchema) as never,
     mode: 'onBlur',
+    shouldFocusError: false,
     defaultValues: {
       fullName: '',
       gender: '',
@@ -236,6 +242,15 @@ export default function StudentProfilePage() {
         ]
       : false;
 
+  const showUploadError = (msg: string) => {
+    setUploadError(msg);
+    setModalState({
+      type: 'error',
+      title: 'Document Upload Failed',
+      message: msg,
+    });
+  };
+
   const handleFileUpload = (
     kind: 'PHOTO' | 'ID_FRONT' | 'ID_BACK',
     file: File | undefined,
@@ -245,7 +260,7 @@ export default function StudentProfilePage() {
 
     const maxBytes = 5 * 1024 * 1024;
     if (file.size > maxBytes) {
-      setUploadError('File size must be 5 MB or less.');
+      showUploadError('File size must be 5 MB or less.');
       return;
     }
 
@@ -255,7 +270,7 @@ export default function StudentProfilePage() {
         : ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
 
     if (!allowedTypes.includes(file.type)) {
-      setUploadError(
+      showUploadError(
         kind === 'PHOTO'
           ? 'Profile photo must be JPG, JPEG, PNG, or WebP.'
           : 'Identity document must be JPG, JPEG, PNG, or PDF.',
@@ -301,16 +316,16 @@ export default function StudentProfilePage() {
           }));
           void refreshUser();
         } else {
-          setUploadError(parsed.message || 'Upload failed.');
+          showUploadError(parsed.message || 'Upload failed.');
         }
       } catch {
-        setUploadError('Upload failed. Please try again.');
+        showUploadError('Upload failed. Please try again.');
       }
     };
 
     xhr.onerror = () => {
       setUploadProgress((prev) => ({ ...prev, [kind]: null }));
-      setUploadError('Network error during file upload.');
+      showUploadError('Network error during file upload.');
     };
 
     xhr.send(formData);
@@ -330,37 +345,59 @@ export default function StudentProfilePage() {
       }));
       await refreshUser();
     } catch (err) {
-      setUploadError(
+      showUploadError(
         err instanceof Error ? err.message : 'Unable to remove file.',
       );
     }
+  };
+
+  const onInvalid = (fieldErrors: FieldErrors<StudentProfileInput>) => {
+    if (submitState.status === 'submitting') return;
+    const details = formatFieldErrorList(fieldErrors);
+    if (!docs.photo) {
+      details.push('Profile Photograph: Please upload your profile photograph in Section A.');
+    }
+    if (!docs.idFront) {
+      details.push('Identity Document (Front): Please upload the front side in Section D.');
+    }
+    if (requiresBackUpload && !docs.idBack) {
+      details.push(`Identity Document (Back): Please upload the back side of your ${idProofType} in Section D.`);
+    }
+    setModalState({
+      type: 'error',
+      title: 'Please Check Your Profile Details',
+      message:
+        'Some required fields are missing or invalid. Please review the details below and try again.',
+      details,
+    });
   };
 
   const onSubmit = async (values: StudentProfileInput) => {
     if (submitState.status === 'submitting') return;
     setUploadError('');
 
+    const missingDocs: string[] = [];
     if (!docs.photo) {
-      setSubmitState({
-        status: 'error',
-        message: 'Please upload your profile photograph in Section A.',
-      });
-      return;
+      missingDocs.push(
+        'Profile Photograph: Please upload your profile photograph in Section A.',
+      );
     }
-
     if (!docs.idFront) {
-      setSubmitState({
-        status: 'error',
-        message:
-          'Please upload the front side of your selected identity document in Section D.',
-      });
-      return;
+      missingDocs.push(
+        'Identity Document (Front): Please upload the front side of your selected identity document in Section D.',
+      );
     }
-
     if (requiresBackUpload && !docs.idBack) {
-      setSubmitState({
-        status: 'error',
-        message: `Please upload the back side of your ${values.idProofType} in Section D.`,
+      missingDocs.push(
+        `Identity Document (Back): Please upload the back side of your ${values.idProofType} in Section D.`,
+      );
+    }
+    if (missingDocs.length > 0) {
+      setModalState({
+        type: 'error',
+        title: 'Missing Required Documents',
+        message: 'Please upload the required document(s) before saving your profile:',
+        details: missingDocs,
       });
       return;
     }
@@ -380,15 +417,24 @@ export default function StudentProfilePage() {
       setIsEditing(false);
       populateFormFromResponse(res);
       await refreshUser();
-      setSubmitState({
-        status: 'success',
-        message: res.message || 'Your student profile has been saved.',
+      setSubmitState({ status: 'idle' });
+      setModalState({
+        type: 'success',
+        title: 'Profile Saved Successfully!',
+        message: 'Your profile information has been updated successfully.',
       });
     } catch (err) {
-      setSubmitState({
-        status: 'error',
+      const apiErr = err as ApiError;
+      const details = formatBackendErrors(apiErr?.errors);
+      setSubmitState({ status: 'idle' });
+      setModalState({
+        type: 'error',
+        title: 'Unable to Save Profile',
         message:
-          err instanceof Error ? err.message : 'Failed to save profile.',
+          err instanceof Error
+            ? err.message
+            : 'Failed to save profile. Please try again.',
+        ...(details.length > 0 ? { details } : {}),
       });
     }
   };
@@ -410,26 +456,6 @@ export default function StudentProfilePage() {
   return (
     <DashboardLayout title="My Profile" navItems={STUDENT_NAV_ITEMS}>
       <div className="space-y-6">
-        {submitState.status === 'success' ? (
-          <div
-            role="status"
-            className="flex items-start gap-3 rounded-[16px] border border-[#A7F3D0] bg-[#ECFDF5] p-4 text-sm text-[#065F46]"
-          >
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#059669]" />
-            <p>{submitState.message}</p>
-          </div>
-        ) : null}
-
-        {submitState.status === 'error' ? (
-          <div
-            role="alert"
-            className="flex items-start gap-3 rounded-[16px] border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
-          >
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#DC2626]" />
-            <p>{submitState.message}</p>
-          </div>
-        ) : null}
-
         {/* Read-Only Profile View after saving */}
         {hasSavedProfile && !isEditing && serverData?.profile ? (
           <div className="space-y-6">
@@ -644,7 +670,7 @@ export default function StudentProfilePage() {
         ) : (
           /* Edit / Complete Profile Form (Sections A–G) */
           <form
-            onSubmit={handleSubmit(onSubmit)}
+            onSubmit={handleSubmit(onSubmit, onInvalid)}
             noValidate
             className="space-y-6"
           >
@@ -1449,6 +1475,10 @@ export default function StudentProfilePage() {
         doc={previewDoc}
         onClose={() => setPreviewDoc(null)}
       />
+      <ProfileStatusModal
+        modal={modalState}
+        onClose={() => setModalState(null)}
+      />
     </DashboardLayout>
   );
 }
@@ -1691,4 +1721,57 @@ function DocumentPreviewCard({
       </div>
     </div>
   );
+}
+
+const PROFILE_FIELD_LABELS: Record<string, string> = {
+  fullName: 'Full Name',
+  gender: 'Gender',
+  dateOfBirth: 'Date of Birth',
+  email: 'Email Address',
+  mobileNumber: 'Mobile Number',
+  whatsappNumber: 'WhatsApp Number',
+  residentialAddress: 'Residential Address',
+  villageCity: 'Village / City',
+  taluka: 'Taluka',
+  district: 'District',
+  pinCode: 'PIN Code',
+  idProofType: 'Identity Proof Type',
+  idNumber: 'Identity Number',
+  highestEducation: 'Highest Education',
+  preparingFor: 'Preparing For',
+  examOther: 'Other Exam Details',
+  collegeName: 'College / Institute Name',
+  parentFullName: 'Parent / Guardian Full Name',
+  parentMobile: 'Parent / Guardian Mobile Number',
+  parentOccupation: 'Parent / Guardian Occupation',
+  privacyAcknowledged: 'Privacy & Document Declaration',
+};
+
+function formatFieldErrorList(
+  fieldErrors: FieldErrors<StudentProfileInput>,
+): string[] {
+  const details: string[] = [];
+  for (const [key, err] of Object.entries(fieldErrors)) {
+    if (!err || typeof err !== 'object') continue;
+    const msg =
+      'message' in err && typeof err.message === 'string'
+        ? err.message
+        : undefined;
+    if (msg) {
+      const label = PROFILE_FIELD_LABELS[key] || key;
+      details.push(`${label}: ${msg}`);
+    }
+  }
+  return details;
+}
+
+function formatBackendErrors(errors?: Record<string, string[]>): string[] {
+  if (!errors) return [];
+  const details: string[] = [];
+  for (const [key, messages] of Object.entries(errors)) {
+    if (!Array.isArray(messages) || messages.length === 0) continue;
+    const label = PROFILE_FIELD_LABELS[key] || key;
+    details.push(`${label}: ${messages[0]}`);
+  }
+  return details;
 }

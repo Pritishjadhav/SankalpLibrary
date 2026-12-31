@@ -25,5 +25,20 @@ export const onRequest = async (context: {
       },
     );
   }
-  return context.env.API.fetch(context.request);
+
+  try {
+    return await context.env.API.fetch(context.request);
+  } catch (err) {
+    console.error('[Pages API Proxy] Service binding fetch error:', err);
+    return new Response(
+      JSON.stringify({
+        success: false,
+        message: 'Unable to reach authentication service. Please try again.',
+      }),
+      {
+        status: 502,
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+  }
 };
