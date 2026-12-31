@@ -27,6 +27,10 @@ import {
   validateMagicBytes,
 } from '../services/storageService';
 import {
+  computeCalendarBilling,
+  formatInr,
+} from '../../src/utils/membershipBilling';
+import {
   calculateMembershipEndDate,
   doTimeSlotsOverlap,
   getKolkataTodayIso,
@@ -432,11 +436,14 @@ bookingRouter.post('/preview', async (req, res) => {
       carryForwardDepositPaise: carryForwardPaise,
     });
 
-    const endDate = calculateMembershipEndDate(
-      startDate,
-      pricing.plan.durationValue,
-      pricing.plan.durationUnit,
-    );
+    const billing = computeCalendarBilling({
+      startDateIso: startStr,
+      durationValue: pricing.plan.durationValue,
+      durationUnit: pricing.plan.durationUnit,
+      baseFeePaise: pricing.baseFeePaise,
+      depositPaise: pricing.depositPaise,
+      discountPaise: pricing.discountPaise,
+    });
 
     const qrUrl =
       pricing.settings?.qrStorageKey && pricing.settings?.qrMimeType
@@ -450,16 +457,20 @@ bookingRouter.post('/preview', async (req, res) => {
     return res.json({
       success: true,
       summary: {
-        startDate: startDate.toISOString().slice(0, 10),
-        endDate: endDate.toISOString().slice(0, 10),
+        startDate: billing.startDate,
+        planStartDate: billing.planStartDate,
+        endDate: billing.endDate,
         durationValue: pricing.plan.durationValue,
         durationUnit: pricing.plan.durationUnit,
         planName: pricing.plan.name,
-        baseFeePaise: pricing.baseFeePaise,
-        depositPaise: pricing.depositPaise,
+        extraDays: billing.extraDays,
+        extraDayRatePaise: billing.extraDayRatePaise,
+        extraChargesPaise: billing.extraChargesPaise,
+        baseFeePaise: billing.baseFeePaise,
+        depositPaise: billing.depositPaise,
         carryForwardAppliedPaise: pricing.carryForwardAppliedPaise,
-        discountPaise: pricing.discountPaise,
-        totalPayablePaise: pricing.totalPayablePaise,
+        discountPaise: billing.discountPaise,
+        totalPayablePaise: billing.totalPayablePaise,
         paymentSettings: {
           recipientName: pricing.settings?.recipientName || 'Sankalp Library',
           upiId: pricing.settings?.upiId || '',
@@ -591,11 +602,15 @@ bookingRouter.post('/hold', async (req, res) => {
       carryForwardDepositPaise: carryForwardPaise,
     });
 
-    const endDate = calculateMembershipEndDate(
-      startDate,
-      pricing.plan.durationValue,
-      pricing.plan.durationUnit,
-    );
+    const billing = computeCalendarBilling({
+      startDateIso: startStr,
+      durationValue: pricing.plan.durationValue,
+      durationUnit: pricing.plan.durationUnit,
+      baseFeePaise: pricing.baseFeePaise,
+      depositPaise: pricing.depositPaise,
+      discountPaise: pricing.discountPaise,
+    });
+    const endDate = parseCalendarDate(billing.endDate);
 
     const holdMinutes = settings?.checkoutHoldMinutes ?? 15;
     const holdExpiresAt = new Date(Date.now() + holdMinutes * 60 * 1000);
@@ -624,20 +639,25 @@ bookingRouter.post('/hold', async (req, res) => {
           endDate,
           bookingStatus: 'CHECKOUT_HOLD',
           paymentStatus: 'UNPAID',
-          baseFeePaise: pricing.baseFeePaise,
-          depositPaise: pricing.depositPaise,
-          discountPaise: pricing.discountPaise,
-          totalPayablePaise: pricing.totalPayablePaise,
+          baseFeePaise: billing.baseFeePaise,
+          depositPaise: billing.depositPaise,
+          discountPaise: billing.discountPaise,
+          extraChargesPaise: billing.extraChargesPaise,
+          totalPayablePaise: billing.totalPayablePaise,
           holdExpiresAt,
           pricingSnapshot: {
             planName: pricing.plan.name,
             durationValue: pricing.plan.durationValue,
             durationUnit: pricing.plan.durationUnit,
-            baseFeePaise: pricing.baseFeePaise,
-            depositPaise: pricing.depositPaise,
+            planStartDate: billing.planStartDate,
+            extraDays: billing.extraDays,
+            extraDayRatePaise: billing.extraDayRatePaise,
+            extraChargesPaise: billing.extraChargesPaise,
+            baseFeePaise: billing.baseFeePaise,
+            depositPaise: billing.depositPaise,
             carryForwardAppliedPaise: pricing.carryForwardAppliedPaise,
-            discountPaise: pricing.discountPaise,
-            totalPayablePaise: pricing.totalPayablePaise,
+            discountPaise: billing.discountPaise,
+            totalPayablePaise: billing.totalPayablePaise,
           },
         },
         include: {
@@ -676,7 +696,7 @@ bookingRouter.post('/hold', async (req, res) => {
     await createNotification({
       userId,
       title: 'Temporary Seat Reservation Created',
-      message: `${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}. Total payable: ₹${(booking.totalPayablePaise / 100).toLocaleString('en-IN')}.`,
+      message: `${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}. Total payable: ${formatInr(booking.totalPayablePaise)}.`,
       type: 'CHECKOUT_HOLD',
       linkUrl: '/student/bookings',
       bookingId: booking.id,

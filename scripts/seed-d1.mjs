@@ -119,7 +119,7 @@ VALUES (${sqlStr(s.id)},${sqlStr(s.hallId)},${sqlStr(s.num)},${s.r},${s.c},${sql
 
   // Time Slots
   const slots = [
-    { id: 'slot-full', name: 'Full Day Access', start: '06:00', end: '22:00', full: 1, active: 1, order: 1 },
+    { id: 'slot-full', name: 'Full Day Access', start: '08:00', end: '22:00', full: 1, active: 1, order: 1 },
     { id: 'slot-morning', name: 'Morning Shift', start: '06:00', end: '14:00', full: 0, active: 0, order: 2 },
     { id: 'slot-afternoon', name: 'Afternoon Shift', start: '14:00', end: '22:00', full: 0, active: 0, order: 3 },
   ];

@@ -337,6 +337,14 @@ export async function generatePaymentReceiptPdfBuffer(
 
   const feeRows: Array<[string, string, boolean?]> = [
     ['Base Membership Fee', formatInr(payment.booking.baseFeePaise)],
+    ...(payment.booking.extraChargesPaise > 0
+      ? ([
+          [
+            'Extra Days Charge',
+            formatInr(payment.booking.extraChargesPaise),
+          ],
+        ] as Array<[string, string, boolean?]>)
+      : []),
     ['Security Deposit', formatInr(payment.booking.depositPaise)],
     ['Discount Applied', `- ${formatInr(payment.booking.discountPaise)}`],
     ['Total Amount Paid', formatInr(payment.amountPaise), true],

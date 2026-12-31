@@ -412,7 +412,7 @@ async function seedTimeSlots(hallIds: string[]) {
   const slots = [
     {
       name: 'Full Day',
-      startTime: '06:00',
+      startTime: '08:00',
       endTime: '22:00',
       isFullDay: true,
       isActive: true,

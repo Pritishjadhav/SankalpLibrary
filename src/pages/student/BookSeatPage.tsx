@@ -21,6 +21,10 @@ import { HallFloorPlan } from '../../components/HallFloorPlan';
 import { PaymentSubmissionPanel } from '../../components/PaymentSubmissionPanel';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
+import {
+  formatCalendarDateIn,
+  formatInr,
+} from '../../utils/membershipBilling';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
 interface HallCard {
@@ -99,10 +103,14 @@ interface SeatMapResponse {
 
 interface PreviewSummary {
   startDate: string;
+  planStartDate: string;
   endDate: string;
   durationValue: number;
   durationUnit: string;
   planName: string;
+  extraDays: number;
+  extraDayRatePaise: number;
+  extraChargesPaise: number;
   baseFeePaise: number;
   depositPaise: number;
   carryForwardAppliedPaise: number;
@@ -129,13 +137,6 @@ interface HoldBooking {
   hall: { name: string };
   plan: { name: string };
   timeSlot: { name: string };
-}
-
-function formatInr(paise: number): string {
-  return `₹${(paise / 100).toLocaleString('en-IN', {
-    minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 function getTodayIso(): string {
@@ -547,45 +548,73 @@ export default function BookSeatPage() {
                       {activeHold.timeSlot.name}
                     </dd>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[#64748B]">Membership Start Date</dt>
+                    <dd className="text-right font-semibold text-[#29384C]">
+                      {formatCalendarDateIn(preview.startDate)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[#64748B]">Valid Period</dt>
+                    <dd className="text-right font-semibold text-[#29384C]">
+                      {formatCalendarDateIn(preview.startDate)} to{' '}
+                      {formatCalendarDateIn(preview.endDate)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
                     <dt className="text-[#64748B]">Membership Plan</dt>
-                    <dd className="font-semibold text-[#29384C]">
+                    <dd className="text-right font-semibold text-[#29384C]">
                       {preview.planName}
                     </dd>
                   </div>
-                  <div className="flex justify-between">
-                    <dt className="text-[#64748B]">Validity</dt>
-                    <dd className="font-semibold text-[#29384C]">
-                      {preview.startDate} to {preview.endDate}
-                    </dd>
-                  </div>
-                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between">
+                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between gap-3">
                     <dt className="text-[#64748B]">Membership Fee</dt>
                     <dd className="font-semibold text-[#29384C]">
                       {formatInr(preview.baseFeePaise)}
                     </dd>
                   </div>
+                  {preview.extraDays > 0 ? (
+                    <div className="space-y-1.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-xs">
+                      <div className="flex justify-between gap-2 text-[#92400E]">
+                        <dt>Extra Days</dt>
+                        <dd className="font-semibold">{preview.extraDays}</dd>
+                      </div>
+                      <div className="flex justify-between gap-2 text-[#92400E]">
+                        <dt>Extra Daily Rate</dt>
+                        <dd className="font-semibold">
+                          {formatInr(preview.extraDayRatePaise)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between gap-2 border-t border-[#FDE68A]/70 pt-1.5 font-semibold text-[#92400E]">
+                        <dt>
+                          Extra Days Charge ({preview.extraDays} ×{' '}
+                          {formatInr(preview.extraDayRatePaise)})
+                        </dt>
+                        <dd>{formatInr(preview.extraChargesPaise)}</dd>
+                      </div>
+                    </div>
+                  ) : null}
                   {preview.depositPaise > 0 ? (
-                    <div className="flex justify-between">
-                      <dt className="text-[#64748B]">
-                        Refundable Security Deposit
-                      </dt>
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-[#64748B]">Refundable Deposit</dt>
                       <dd className="font-semibold text-[#29384C]">
                         {formatInr(preview.depositPaise)}
                       </dd>
                     </div>
                   ) : null}
                   {preview.discountPaise > 0 ? (
-                    <div className="flex justify-between text-[#15803D]">
+                    <div className="flex justify-between gap-3 text-[#15803D]">
                       <dt>Discount</dt>
                       <dd className="font-semibold">
                         -{formatInr(preview.discountPaise)}
                       </dd>
                     </div>
                   ) : null}
-                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between text-sm font-bold text-[#29384C]">
+                  <div className="border-t border-[#E3EAF2] pt-2.5 flex justify-between gap-3 text-sm font-bold text-[#29384C]">
                     <dt>Total Payable</dt>
-                    <dd>{formatInr(preview.totalPayablePaise)}</dd>
+                    <dd className="text-[#477BC4]">
+                      {formatInr(preview.totalPayablePaise)}
+                    </dd>
                   </div>
                 </dl>
               </div>
@@ -748,20 +777,56 @@ export default function BookSeatPage() {
                     </div>
                   ) : preview ? (
                     <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4 text-xs">
-                      <div className="flex justify-between">
-                        <span className="text-[#64748B]">Valid Period</span>
-                        <span className="font-semibold text-[#29384C]">
-                          {preview.startDate} → {preview.endDate}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#64748B]">Start Date</span>
+                        <span className="text-right font-semibold text-[#29384C]">
+                          {formatCalendarDateIn(preview.startDate)}
                         </span>
                       </div>
-                      <div className="flex justify-between">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#64748B]">Valid Period</span>
+                        <span className="text-right font-semibold text-[#29384C]">
+                          {formatCalendarDateIn(preview.startDate)} to{' '}
+                          {formatCalendarDateIn(preview.endDate)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#64748B]">Selected Plan</span>
+                        <span className="text-right font-semibold text-[#29384C]">
+                          {preview.planName}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 border-t border-[#E3EAF2] pt-2">
                         <span className="text-[#64748B]">Membership Fee</span>
                         <span className="font-semibold text-[#29384C]">
                           {formatInr(preview.baseFeePaise)}
                         </span>
                       </div>
+                      {preview.extraDays > 0 ? (
+                        <div className="space-y-1.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-2.5">
+                          <div className="flex justify-between gap-2 text-[#92400E]">
+                            <span>Extra Days</span>
+                            <span className="font-semibold">
+                              {preview.extraDays}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2 text-[#92400E]">
+                            <span>Extra Daily Rate</span>
+                            <span className="font-semibold">
+                              {formatInr(preview.extraDayRatePaise)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-2 border-t border-[#FDE68A]/70 pt-1 font-semibold text-[#92400E]">
+                            <span>
+                              Extra Days Charge ({preview.extraDays} ×{' '}
+                              {formatInr(preview.extraDayRatePaise)})
+                            </span>
+                            <span>{formatInr(preview.extraChargesPaise)}</span>
+                          </div>
+                        </div>
+                      ) : null}
                       {preview.depositPaise > 0 ? (
-                        <div className="flex justify-between">
+                        <div className="flex justify-between gap-2">
                           <span className="text-[#64748B]">
                             Refundable Deposit
                           </span>
@@ -771,7 +836,7 @@ export default function BookSeatPage() {
                         </div>
                       ) : null}
                       {preview.carryForwardAppliedPaise > 0 ? (
-                        <div className="flex justify-between text-[#15803D]">
+                        <div className="flex justify-between gap-2 text-[#15803D]">
                           <span>Deposit Carried Forward</span>
                           <span>
                             -{formatInr(preview.carryForwardAppliedPaise)}
@@ -779,12 +844,12 @@ export default function BookSeatPage() {
                         </div>
                       ) : null}
                       {preview.discountPaise > 0 ? (
-                        <div className="flex justify-between text-[#15803D]">
+                        <div className="flex justify-between gap-2 text-[#15803D]">
                           <span>Plan Discount</span>
                           <span>-{formatInr(preview.discountPaise)}</span>
                         </div>
                       ) : null}
-                      <div className="flex justify-between border-t border-[#E3EAF2] pt-2 text-sm font-bold text-[#29384C]">
+                      <div className="flex justify-between gap-2 border-t border-[#E3EAF2] pt-2 text-sm font-bold text-[#29384C]">
                         <span>Total Payable</span>
                         <span className="text-[#477BC4]">
                           {formatInr(preview.totalPayablePaise)}
