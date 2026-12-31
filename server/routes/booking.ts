@@ -1190,7 +1190,9 @@ bookingRouter.get('/my', async (req, res) => {
         },
       },
     });
-    return res.json({ success: true, bookings });
+    return res
+      .set('Cache-Control', 'no-store, no-cache, must-revalidate')
+      .json({ success: true, bookings });
   } catch (err) {
     console.error('[My Bookings] Error:', err);
     return res.status(500).json({
@@ -1274,11 +1276,15 @@ bookingRouter.get('/my-membership', async (req, res) => {
       const expiresAtIso = `${endIso}T23:59:59+05:30`;
 
       let computedStatus: string = m.status;
-      if (
+      const isCancelled =
+        m.status === 'CANCELLED' || m.booking?.bookingStatus === 'CANCELLED';
+      if (isCancelled) {
+        computedStatus = 'CANCELLED';
+      } else if (
         pendingRenewalBooking &&
         (m.status === 'ACTIVE' ||
           m.status === 'EXPIRING_SOON' ||
-          m.status === 'EXPIRED')
+          m.status === 'UPCOMING')
       ) {
         computedStatus = 'RENEWAL_PENDING';
       } else if (endIso < todayIso || m.status === 'EXPIRED') {
@@ -1296,14 +1302,25 @@ bookingRouter.get('/my-membership', async (req, res) => {
       };
     });
 
-    return res.json({
-      success: true,
-      serverNow: new Date().toISOString(),
-      todayIst: todayIso,
-      memberships: enrichedMemberships,
-      deposits,
-      pendingRenewalBooking,
-    });
+    const activeMembership =
+      enrichedMemberships.find(
+        (m) =>
+          ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'].includes(m.status) &&
+          m.booking?.bookingStatus === 'CONFIRMED' &&
+          m.endDate.toISOString().slice(0, 10) >= todayIso,
+      ) ?? null;
+
+    return res
+      .set('Cache-Control', 'no-store, no-cache, must-revalidate')
+      .json({
+        success: true,
+        serverNow: new Date().toISOString(),
+        todayIst: todayIso,
+        activeMembership,
+        memberships: enrichedMemberships,
+        deposits,
+        pendingRenewalBooking,
+      });
   } catch (err) {
     console.error('[My Membership] Error:', err);
     return res.status(500).json({

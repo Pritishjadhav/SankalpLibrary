@@ -26,6 +26,8 @@ interface MembershipWithBooking extends CountdownMembershipData {
 
 export default function MyMembershipPage() {
   const { notifications } = useNotifications();
+  const [activeMembership, setActiveMembership] =
+    useState<MembershipWithBooking | null>(null);
   const [memberships, setMemberships] = useState<MembershipWithBooking[]>([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -39,12 +41,24 @@ export default function MyMembershipPage() {
       const res = await apiFetch<{
         success: boolean;
         serverNow: string;
+        activeMembership?: MembershipWithBooking | null;
         memberships: MembershipWithBooking[];
-      }>('/api/booking/my-membership');
+      }>('/api/booking/my-membership', { cache: 'no-store' });
       if (res.serverNow) {
         setServerOffsetMs(new Date(res.serverNow).getTime() - Date.now());
       }
-      setMemberships(res.memberships);
+      const list = res.memberships ?? [];
+      const resolvedActive =
+        res.activeMembership !== undefined
+          ? res.activeMembership
+          : (list.find(
+              (m) =>
+                ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'].includes(m.status) &&
+                !['CANCELLED', 'EXPIRED', 'REJECTED'].includes(m.computedStatus) &&
+                m.booking?.bookingStatus === 'CONFIRMED',
+            ) ?? null);
+      setActiveMembership(resolvedActive);
+      setMemberships(list);
     } finally {
       setLoading(false);
     }
@@ -55,8 +69,8 @@ export default function MyMembershipPage() {
     void loadMembership();
   }, [loadMembership, latestNotifId]);
 
-  const primary = memberships[0] ?? null;
-  const history = memberships.slice(1);
+  const primary = activeMembership;
+  const history = memberships.filter((m) => m.id !== primary?.id);
   const latestCancelReq =
     primary?.booking?.cancellationRequests?.[0] ?? null;
   const isConfirmedActive =
@@ -88,83 +102,87 @@ export default function MyMembershipPage() {
             <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#477BC4]" />
             Loading membership details...
           </div>
-        ) : !primary ? (
-          <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-10 text-center shadow-xs">
-            <Award className="mx-auto h-10 w-10 text-[#94A3B8]" />
-            <h2 className="mt-3 text-base font-bold text-[#29384C]">
-              No Active Library Membership
-            </h2>
-            <p className="mt-1 text-xs text-[#64748B]">
-              Once your seat booking payment is verified by the administrator,
-              your live membership countdown will appear here.
-            </p>
-            <Link
-              to="/student/book-seat"
-              className="mt-4 inline-flex items-center rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3A68A9]"
-            >
-              Book a Seat
-            </Link>
-          </div>
         ) : (
           <>
-            <MembershipCountdownCard
-              membership={primary}
-              serverOffsetMs={serverOffsetMs}
-            />
-
-            {isConfirmedActive ? (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
-                <div className="space-y-1 text-xs">
-                  <p className="font-bold text-[#29384C]">
-                    Seat Booking Cancellation
-                  </p>
-                  {latestCancelReq ? (
-                    <p
-                      className={
-                        latestCancelReq.status === 'PENDING'
-                          ? 'font-medium text-[#B45309]'
-                          : latestCancelReq.status === 'REJECTED'
-                            ? 'font-medium text-[#B91C1C]'
-                            : 'font-medium text-[#15803D]'
-                      }
-                    >
-                      {latestCancelReq.status === 'PENDING'
-                        ? `Cancellation Pending (${latestCancelReq.requestCode}) — Your membership and cabin remain active until Admin review.`
-                        : latestCancelReq.status === 'REJECTED'
-                          ? `Cancellation Rejected — Reason: ${latestCancelReq.adminRemarks || 'Not specified'}`
-                          : 'Cancellation Approved'}
-                    </p>
-                  ) : (
-                    <p className="text-[#64748B]">
-                      Need to discontinue your study cabin? Submit a
-                      cancellation request for Admin approval.
-                    </p>
-                  )}
-                </div>
-
-                {!hasPendingCancel && primary.booking ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCancelTarget({
-                        bookingId: primary.booking!.id,
-                        bookingCode: primary.booking!.bookingCode,
-                        hallNumber,
-                        hallName: primary.hall.name,
-                        cabinNumber: primary.seat.seatNumber,
-                        planName: primary.plan.name,
-                        startDate: primary.startDate,
-                        endDate: primary.endDate,
-                      })
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
-                  >
-                    <XCircle className="h-3.5 w-3.5" />
-                    <span>Request Cancellation</span>
-                  </button>
-                ) : null}
+            {!primary ? (
+              <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-10 text-center shadow-xs">
+                <Award className="mx-auto h-10 w-10 text-[#94A3B8]" />
+                <h2 className="mt-3 text-base font-bold text-[#29384C]">
+                  No Active Membership
+                </h2>
+                <p className="mt-1 text-xs text-[#64748B]">
+                  You currently do not have an active seat booking. Book a seat
+                  to start your membership.
+                </p>
+                <Link
+                  to="/student/book-seat"
+                  className="mt-4 inline-flex items-center rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#3A68A9]"
+                >
+                  Book a Seat
+                </Link>
               </div>
-            ) : null}
+            ) : (
+              <>
+                <MembershipCountdownCard
+                  membership={primary}
+                  serverOffsetMs={serverOffsetMs}
+                />
+
+                {isConfirmedActive ? (
+                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">
+                    <div className="space-y-1 text-xs">
+                      <p className="font-bold text-[#29384C]">
+                        Seat Booking Cancellation
+                      </p>
+                      {latestCancelReq ? (
+                        <p
+                          className={
+                            latestCancelReq.status === 'PENDING'
+                              ? 'font-medium text-[#B45309]'
+                              : latestCancelReq.status === 'REJECTED'
+                                ? 'font-medium text-[#B91C1C]'
+                                : 'font-medium text-[#15803D]'
+                          }
+                        >
+                          {latestCancelReq.status === 'PENDING'
+                            ? `Cancellation Pending (${latestCancelReq.requestCode}) — Your membership and cabin remain active until Admin review.`
+                            : latestCancelReq.status === 'REJECTED'
+                              ? `Cancellation Rejected — Reason: ${latestCancelReq.adminRemarks || 'Not specified'}`
+                              : 'Cancellation Approved'}
+                        </p>
+                      ) : (
+                        <p className="text-[#64748B]">
+                          Need to discontinue your study cabin? Submit a
+                          cancellation request for Admin approval.
+                        </p>
+                      )}
+                    </div>
+
+                    {!hasPendingCancel && primary.booking ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCancelTarget({
+                            bookingId: primary.booking!.id,
+                            bookingCode: primary.booking!.bookingCode,
+                            hallNumber,
+                            hallName: primary.hall.name,
+                            cabinNumber: primary.seat.seatNumber,
+                            planName: primary.plan.name,
+                            startDate: primary.startDate,
+                            endDate: primary.endDate,
+                          })
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#DC2626] transition-colors hover:bg-[#FEE2E2]"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Request Cancellation</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </>
+            )}
 
             {history.length > 0 ? (
               <div className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-5 shadow-xs">

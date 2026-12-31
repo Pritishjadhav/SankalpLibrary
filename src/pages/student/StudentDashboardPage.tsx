@@ -60,18 +60,27 @@ export default function StudentDashboardPage() {
         apiFetch<{
           success: boolean;
           serverNow: string;
+          activeMembership?: CountdownMembershipData | null;
           memberships: CountdownMembershipData[];
-        }>('/api/booking/my-membership'),
+        }>('/api/booking/my-membership', { cache: 'no-store' }),
         apiFetch<{
           success: boolean;
           bookings: AllocatedBookingRecord[];
-        }>('/api/booking/my'),
+        }>('/api/booking/my', { cache: 'no-store' }),
       ]);
 
       if (memRes.serverNow) {
         setServerOffsetMs(new Date(memRes.serverNow).getTime() - Date.now());
       }
-      setMembership(memRes.memberships[0] ?? null);
+      const activeMem =
+        memRes.activeMembership !== undefined
+          ? memRes.activeMembership
+          : ((memRes.memberships ?? []).find(
+              (m) =>
+                ['ACTIVE', 'EXPIRING_SOON', 'UPCOMING'].includes(m.status) &&
+                !['CANCELLED', 'EXPIRED', 'REJECTED'].includes(m.computedStatus),
+            ) ?? null);
+      setMembership(activeMem);
       setAllocatedBooking(pickPrimaryBooking(bookRes.bookings ?? []));
     } catch {
       // ignore transient network errors
@@ -199,13 +208,45 @@ export default function StudentDashboardPage() {
           onUpdated={() => void loadDashboardData()}
         />
 
-        {/* 3. Live Membership Expiry Countdown */}
+        {/* 3. Live Membership Expiry Countdown or Empty State */}
         {membership ? (
           <MembershipCountdownCard
             membership={membership}
             serverOffsetMs={serverOffsetMs}
             compact
           />
+        ) : !seatLoading ? (
+          <section
+            aria-labelledby="no-active-membership-heading"
+            className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6 shadow-[0_10px_30px_rgba(41,56,76,0.04)]"
+          >
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-4">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4]">
+                  <Award className="h-6 w-6" aria-hidden="true" />
+                </span>
+                <div>
+                  <h2
+                    id="no-active-membership-heading"
+                    className="text-base font-bold text-[#29384C]"
+                  >
+                    No Active Membership
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#64748B]">
+                    You currently do not have an active seat booking. Book a
+                    seat to start your membership.
+                  </p>
+                </div>
+              </div>
+              <Link
+                to="/student/book-seat"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#477BC4] px-5 py-2.5 text-xs font-semibold text-[#FFFFFF] transition-colors hover:bg-[#3666AB]"
+              >
+                <span>Book a Seat</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
         ) : null}
 
         {/* 4. Student Information Summary */}

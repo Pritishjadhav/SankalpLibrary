@@ -4188,13 +4188,8 @@ adminOpsRouter.post(
           data: { status: 'CANCELLED' },
         });
 
-        await tx.depositTransaction.updateMany({
-          where: { bookingId: existing.bookingId, status: 'COLLECTED' },
-          data: {
-            status: 'REFUND_PENDING',
-            remarks: `Booking cancelled (${existing.requestCode}). Pending Admin refund settlement.`,
-          },
-        });
+        // Preserve any COLLECTED refundable deposit as held until Admin explicitly
+        // processes a refund, so the student is not charged again if they book a new seat.
 
         await tx.auditLog.create({
           data: {
