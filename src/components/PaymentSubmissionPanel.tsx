@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   FileText,
   Loader2,
   QrCode,
@@ -11,6 +12,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { apiFetch } from '../services/apiClient';
 
 export interface PaymentBreakdown {
@@ -66,8 +68,103 @@ export function PaymentSubmissionPanel({
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copiedUpi, setCopiedUpi] = useState(false);
+  const [downloadingQr, setDownloadingQr] = useState(false);
+  const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (qrUrl || !upiId) {
+      setDynamicQrDataUrl(null);
+      return;
+    }
+    const amountStr = (totalPayablePaise / 100).toFixed(2);
+    const upiUri = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(recipientName)}&am=${amountStr}&cu=INR`;
+    let cancelled = false;
+    QRCode.toDataURL(upiUri, {
+      width: 512,
+      margin: 2,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    })
+      .then((dataUrl) => {
+        if (!cancelled) setDynamicQrDataUrl(dataUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setDynamicQrDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrUrl, upiId, recipientName, totalPayablePaise]);
+
+  const effectiveQrSrc = qrUrl || dynamicQrDataUrl;
+
+  const handleDownloadQr = async () => {
+    if (!effectiveQrSrc || downloadingQr) return;
+    setDownloadingQr(true);
+    setError(null);
+    const filename = bookingCode
+      ? `sankalp-upi-qr-${bookingCode}.png`
+      : 'sankalp-abhyasika-upi-qr.png';
+    try {
+      const response = await fetch(effectiveQrSrc);
+      if (!response.ok) throw new Error('Unable to fetch QR image.');
+      const sourceBlob = await response.blob();
+
+      // Render onto a high-res white-padded PNG canvas so UPI gallery scanners read it cleanly
+      const pngBlob = await new Promise<Blob>((resolve) => {
+        const objUrl = URL.createObjectURL(sourceBlob);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const size = 640;
+            const pad = 48;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              URL.revokeObjectURL(objUrl);
+              resolve(sourceBlob);
+              return;
+            }
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, size, size);
+            ctx.drawImage(img, pad, pad, size - pad * 2, size - pad * 2);
+            canvas.toBlob(
+              (out) => {
+                URL.revokeObjectURL(objUrl);
+                resolve(out || sourceBlob);
+              },
+              'image/png',
+              1,
+            );
+          } catch {
+            URL.revokeObjectURL(objUrl);
+            resolve(sourceBlob);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objUrl);
+          resolve(sourceBlob);
+        };
+        img.src = objUrl;
+      });
+
+      const downloadUrl = URL.createObjectURL(pngBlob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
+    } catch {
+      setError('Could not download the QR code. Please take a screenshot or scan directly.');
+    } finally {
+      setDownloadingQr(false);
+    }
+  };
 
   useEffect(() => {
     if (!file || file.type === 'application/pdf') {
@@ -242,15 +339,16 @@ export function PaymentSubmissionPanel({
               {fmtInr(totalPayablePaise)}
             </p>
             <p className="mt-2 text-xs font-medium text-[#475569]">
-              Scan the QR code and pay the exact amount shown above.
+              Scan the QR code or download it to pay the exact amount using any
+              UPI application.
             </p>
           </div>
 
-          {/* QR Code + Recipient Details */}
+          {/* QR Code + Download + Recipient Details */}
           <div className="flex flex-col items-center justify-center rounded-xl border border-[#E3EAF2] bg-white p-5">
-            {qrUrl ? (
+            {effectiveQrSrc ? (
               <img
-                src={qrUrl}
+                src={effectiveQrSrc}
                 alt="Sankalp Abhyasika UPI QR Code"
                 className="h-48 w-48 rounded-lg object-contain sm:h-52 sm:w-52"
               />
@@ -260,6 +358,23 @@ export function PaymentSubmissionPanel({
                 QR not configured
               </div>
             )}
+
+            {effectiveQrSrc ? (
+              <button
+                type="button"
+                onClick={handleDownloadQr}
+                disabled={downloadingQr}
+                className="mt-3.5 inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-[#477BC4] bg-[#F4F8FF] px-4 py-2 text-xs font-semibold text-[#477BC4] transition-colors hover:bg-[#E4EDFA] disabled:opacity-60"
+              >
+                {downloadingQr ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>Download QR Code</span>
+              </button>
+            ) : null}
+
             <p className="mt-2.5 text-xs font-semibold text-[#29384C]">
               Payee: {recipientName}
             </p>

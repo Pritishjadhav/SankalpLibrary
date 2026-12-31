@@ -180,21 +180,36 @@ export default function BookSeatPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<{
-        success: boolean;
-        eligibility: {
-          profileComplete: boolean;
-          missingFields: string[];
-          gender: string | null;
-        };
-        halls: HallCard[];
-        plans: PlanOption[];
-      }>('/api/booking/halls');
+      const [res, activeHoldRes] = await Promise.all([
+        apiFetch<{
+          success: boolean;
+          eligibility: {
+            profileComplete: boolean;
+            missingFields: string[];
+            gender: string | null;
+          };
+          halls: HallCard[];
+          plans: PlanOption[];
+        }>('/api/booking/halls'),
+        apiFetch<{
+          success: boolean;
+          booking: HoldBooking | null;
+          summary: PreviewSummary | null;
+        }>('/api/booking/active-hold').catch(() => ({
+          success: true,
+          booking: null,
+          summary: null,
+        })),
+      ]);
       setEligibility(res.eligibility);
       setHalls(res.halls);
       setPlans(res.plans);
       if (res.plans.length > 0 && !selectedPlanId) {
         setSelectedPlanId(res.plans[0].id);
+      }
+      if (!isRenewMode && activeHoldRes?.booking && activeHoldRes?.summary) {
+        setActiveHold(activeHoldRes.booking);
+        setPreview(activeHoldRes.summary);
       }
     } catch (err) {
       setError(
@@ -523,7 +538,7 @@ export default function BookSeatPage() {
                   />
                 </div>
 
-                <div className="mt-4 flex justify-start border-t border-[#E3EAF2] pt-3">
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E3EAF2] pt-3">
                   <button
                     type="button"
                     onClick={() => navigate('/student/bookings')}
@@ -531,6 +546,18 @@ export default function BookSeatPage() {
                   >
                     Pay Later from My Bookings
                   </button>
+                  {secondsLeft === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveHold(null);
+                        setPreview(null);
+                      }}
+                      className="cursor-pointer rounded-xl bg-[#477BC4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3A68A9]"
+                    >
+                      Start New Booking
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>

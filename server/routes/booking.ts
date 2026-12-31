@@ -1013,6 +1013,93 @@ bookingRouter.post(
   },
 );
 
+bookingRouter.get('/active-hold', async (req, res) => {
+  try {
+    const userId = req.authUser!.id;
+    const now = new Date();
+    const hold = await prisma.booking.findFirst({
+      where: {
+        studentId: userId,
+        bookingStatus: 'CHECKOUT_HOLD',
+        paymentStatus: 'UNPAID',
+        holdExpiresAt: { gt: now },
+      },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        hall: true,
+        seat: true,
+        timeSlot: true,
+        plan: true,
+      },
+    });
+
+    if (!hold) {
+      return res.json({ success: true, booking: null, summary: null });
+    }
+
+    const settings = await prisma.paymentSettings.findUnique({
+      where: { id: 'default' },
+    });
+    const qrUrl =
+      settings?.qrStorageKey && settings?.qrMimeType
+        ? await getSignedObjectUrl(
+            settings.qrStorageKey,
+            settings.qrMimeType,
+            600,
+          )
+        : null;
+
+    const snap =
+      (hold.pricingSnapshot as Record<string, unknown> | null) ?? {};
+
+    return res.json({
+      success: true,
+      booking: hold,
+      summary: {
+        startDate: hold.startDate.toISOString().slice(0, 10),
+        planStartDate:
+          typeof snap.planStartDate === 'string'
+            ? snap.planStartDate
+            : hold.startDate.toISOString().slice(0, 10),
+        endDate: hold.endDate.toISOString().slice(0, 10),
+        durationValue: hold.plan.durationValue,
+        durationUnit: hold.plan.durationUnit,
+        planName: hold.plan.name,
+        extraDays: typeof snap.extraDays === 'number' ? snap.extraDays : 0,
+        extraDayRatePaise:
+          typeof snap.extraDayRatePaise === 'number'
+            ? snap.extraDayRatePaise
+            : 2333,
+        extraChargesPaise: hold.extraChargesPaise,
+        baseFeePaise: hold.baseFeePaise,
+        depositPaise: hold.depositPaise,
+        carryForwardAppliedPaise:
+          typeof snap.carryForwardAppliedPaise === 'number'
+            ? snap.carryForwardAppliedPaise
+            : 0,
+        discountPaise: hold.discountPaise,
+        totalPayablePaise: hold.totalPayablePaise,
+        paymentSettings: {
+          recipientName: settings?.recipientName || 'Sankalp Abhyasika',
+          upiId: settings?.upiId || '',
+          instructions: settings?.instructions || '',
+          supportContact: settings?.supportContact || '+91 7755999944',
+          checkoutHoldMinutes: settings?.checkoutHoldMinutes ?? 15,
+          cancellationPolicy: settings?.cancellationPolicy || '',
+          depositPolicy: settings?.depositPolicy || '',
+          qrUrl,
+        },
+      },
+    });
+  } catch (err) {
+    console.error('[Booking Active Hold] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to check active checkout session.',
+    });
+  }
+});
+
 bookingRouter.get('/my', async (req, res) => {
   try {
     const userId = req.authUser!.id;

@@ -28,7 +28,7 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
     expect(screen.getByText('Total Payable Amount')).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Scan the QR code and pay the exact amount shown above.',
+        'Scan the QR code or download it to pay the exact amount using any UPI application.',
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText('₹1,723.33').length).toBeGreaterThanOrEqual(2);
@@ -39,5 +39,8 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
 
     const qrImg = screen.getByAltText('Sankalp Abhyasika UPI QR Code');
     expect(qrImg).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Download QR Code/i }),
+    ).toBeInTheDocument();
   });
 });
