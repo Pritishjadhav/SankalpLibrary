@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { readLocalPrivateObject } from '../services/storageService';
+import { readPrivateObjectBuffer } from '../services/storageService';
 import { verifyFileToken } from '../utils/crypto';
 
 export const filesRouter = Router();
@@ -14,7 +14,7 @@ filesRouter.get('/:token', async (req, res) => {
       });
     }
 
-    const buffer = await readLocalPrivateObject(verified.storageKey);
+    const buffer = await readPrivateObjectBuffer(verified.storageKey);
     res.setHeader('Content-Type', verified.mimeType);
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');

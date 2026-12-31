@@ -414,7 +414,6 @@ bookingRouter.post('/preview', async (req, res) => {
     const { hallId, timeSlotId, planId, startDate: startStr, carryForwardDeposit } =
       parsed.data;
 
-    const startDate = parseCalendarDate(startStr);
     let carryForwardPaise = 0;
 
     if (carryForwardDeposit) {
@@ -444,6 +443,15 @@ bookingRouter.post('/preview', async (req, res) => {
       depositPaise: pricing.depositPaise,
       discountPaise: pricing.discountPaise,
     });
+    const today = parseCalendarDate(getKolkataTodayIso());
+    const endDate = parseCalendarDate(billing.endDate);
+    if (endDate < today) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'The selected membership period has already expired. Please select a more recent start date.',
+      });
+    }
 
     const qrUrl =
       pricing.settings?.qrStorageKey && pricing.settings?.qrMimeType
@@ -575,10 +583,10 @@ bookingRouter.post('/hold', async (req, res) => {
     const maxStart = new Date(
       today.getTime() + maxAdvanceDays * 24 * 60 * 60 * 1000,
     );
-    if (startDate < today || startDate > maxStart) {
+    if (startDate > maxStart) {
       return res.status(400).json({
         success: false,
-        message: `Start date must be between today and ${maxAdvanceDays} days in advance.`,
+        message: `Start date cannot be more than ${maxAdvanceDays} days in advance.`,
       });
     }
 
@@ -611,6 +619,13 @@ bookingRouter.post('/hold', async (req, res) => {
       discountPaise: pricing.discountPaise,
     });
     const endDate = parseCalendarDate(billing.endDate);
+    if (endDate < today) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'The selected membership period has already expired. Please select a more recent start date.',
+      });
+    }
 
     const holdMinutes = settings?.checkoutHoldMinutes ?? 15;
     const holdExpiresAt = new Date(Date.now() + holdMinutes * 60 * 1000);

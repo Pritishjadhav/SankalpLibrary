@@ -139,15 +139,6 @@ interface HoldBooking {
   timeSlot: { name: string };
 }
 
-function getTodayIso(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-}
-
 export default function BookSeatPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -172,11 +163,12 @@ export default function BookSeatPage() {
   const [selectedSeatId, setSelectedSeatId] = useState<string>('');
   const [selectedSlotId, setSelectedSlotId] = useState<string>('');
   const [selectedPlanId, setSelectedPlanId] = useState<string>('');
-  const [startDate, setStartDate] = useState<string>(getTodayIso());
+  const [startDate, setStartDate] = useState<string>('');
   const [carryForwardDeposit, setCarryForwardDeposit] = useState<boolean>(isRenewMode);
 
   const [preview, setPreview] = useState<PreviewSummary | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [previewError, setPreviewError] = useState('');
   const [creatingHold, setCreatingHold] = useState(false);
 
   // Checkout Step
@@ -275,12 +267,14 @@ export default function BookSeatPage() {
       !startDate
     ) {
       setPreview(null);
+      setPreviewError('');
       return;
     }
 
     let cancelled = false;
     const fetchPreview = async () => {
       setLoadingPreview(true);
+      setPreviewError('');
       try {
         const res = await apiFetch<{ success: boolean; summary: PreviewSummary }>(
           '/api/booking/preview',
@@ -297,8 +291,15 @@ export default function BookSeatPage() {
           },
         );
         if (!cancelled) setPreview(res.summary);
-      } catch {
-        if (!cancelled) setPreview(null);
+      } catch (err) {
+        if (!cancelled) {
+          setPreview(null);
+          setPreviewError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to calculate booking summary for this date.',
+          );
+        }
       } finally {
         if (!cancelled) setLoadingPreview(false);
       }
@@ -739,19 +740,38 @@ export default function BookSeatPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                      <label
+                        htmlFor="membership-start-date"
+                        className="mb-1.5 block text-xs font-semibold text-[#29384C]"
+                      >
                         Membership Start Date
                       </label>
                       <div className="relative">
-                        <Calendar className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#477BC4]" />
+                        <Calendar className="pointer-events-none absolute top-1/2 left-3.5 z-10 h-4 w-4 -translate-y-1/2 text-[#477BC4]" />
+                        {!startDate ? (
+                          <span className="pointer-events-none absolute inset-y-0 left-10 right-9 flex items-center truncate text-sm text-[#64748B]">
+                            Select membership start date
+                          </span>
+                        ) : null}
                         <input
+                          id="membership-start-date"
                           type="date"
-                          min={getTodayIso()}
                           value={startDate}
                           onChange={(e) => setStartDate(e.target.value)}
-                          className="w-full rounded-xl border border-[#E3EAF2] bg-white py-2.5 pr-3.5 pl-10 text-sm text-[#29384C] outline-none focus:border-[#477BC4]"
+                          placeholder="Select membership start date"
+                          className={`w-full rounded-xl border border-[#E3EAF2] bg-white py-2.5 pr-3.5 pl-10 text-sm outline-none focus:border-[#477BC4] ${
+                            startDate
+                              ? 'text-[#29384C]'
+                              : 'text-transparent [&::-webkit-datetime-edit]:text-transparent'
+                          }`}
                         />
                       </div>
+                      {startDate ? (
+                        <p className="mt-1 text-[11px] font-medium text-[#64748B]">
+                          Selected:{' '}
+                          {startDate.split('-').reverse().join('/')}
+                        </p>
+                      ) : null}
                     </div>
 
                     {isRenewMode ? (
@@ -774,6 +794,10 @@ export default function BookSeatPage() {
                     <div className="mt-5 flex items-center gap-2 text-xs text-[#64748B]">
                       <Loader2 className="h-4 w-4 animate-spin text-[#477BC4]" />
                       Calculating exact fee...
+                    </div>
+                  ) : previewError ? (
+                    <div className="mt-5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs font-medium text-[#991B1B]">
+                      {previewError}
                     </div>
                   ) : preview ? (
                     <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4 text-xs">
@@ -863,6 +887,9 @@ export default function BookSeatPage() {
                     disabled={
                       !eligibility.profileComplete ||
                       !selectedSeatId ||
+                      !selectedSlotId ||
+                      !selectedPlanId ||
+                      !startDate ||
                       !preview ||
                       creatingHold
                     }

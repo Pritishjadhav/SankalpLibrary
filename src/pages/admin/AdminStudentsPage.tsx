@@ -7,11 +7,11 @@ import {
   ChevronRight,
   Search,
   Trash2,
-  User,
 } from 'lucide-react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { CustomSelect } from '../../components/CustomSelect';
 import { DeleteStudentModal } from '../../components/DeleteStudentModal';
+import { UserAvatar } from '../../components/UserAvatar';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import {
   EDUCATION_OPTIONS,
@@ -296,17 +296,13 @@ export default function AdminStudentsPage() {
                         className="transition-colors hover:bg-[#F4F8FF]/45"
                       >
                         <td className="py-3 pr-3 pl-5">
-                          {s.photoUrl ? (
-                            <img
-                              src={s.photoUrl}
-                              alt={s.fullName}
-                              className="h-9 w-9 rounded-full border border-[#E3EAF2] object-cover"
-                            />
-                          ) : (
-                            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4]">
-                              <User className="h-4 w-4" aria-hidden="true" />
-                            </span>
-                          )}
+                          <UserAvatar
+                            src={s.photoUrl}
+                            name={s.fullName}
+                            shape="circle"
+                            sizeClass="h-10 w-10"
+                            iconClass="h-4 w-4"
+                          />
                         </td>
                         <td className="px-3 py-3 font-medium text-[#29384C]">
                           {s.fullName}
@@ -368,17 +364,13 @@ export default function AdminStudentsPage() {
                   <div key={s.id} className="space-y-3 p-4">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex min-w-0 items-center gap-3">
-                        {s.photoUrl ? (
-                          <img
-                            src={s.photoUrl}
-                            alt={s.fullName}
-                            className="h-10 w-10 shrink-0 rounded-full border border-[#E3EAF2] object-cover"
-                          />
-                        ) : (
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4]">
-                            <User className="h-4 w-4" aria-hidden="true" />
-                          </span>
-                        )}
+                        <UserAvatar
+                          src={s.photoUrl}
+                          name={s.fullName}
+                          shape="circle"
+                          sizeClass="h-10 w-10"
+                          iconClass="h-4 w-4"
+                        />
                         <div className="min-w-0">
                           <p className="truncate text-sm font-semibold text-[#29384C]">
                             {s.fullName}

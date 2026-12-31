@@ -7,11 +7,11 @@ import {
   Loader2,
   Lock,
   Trash2,
-  User,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { DeleteStudentModal } from '../../components/DeleteStudentModal';
 import { DocumentPreviewModal } from '../../components/DocumentPreviewModal';
+import { UserAvatar } from '../../components/UserAvatar';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
@@ -276,17 +276,13 @@ export default function AdminStudentDetailPage() {
             <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
-                  {data.student.photoUrl ? (
-                    <img
-                      src={data.student.photoUrl}
-                      alt={data.student.fullName}
-                      className="h-24 w-24 rounded-2xl border border-[#E3EAF2] object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-24 w-24 items-center justify-center rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF] text-[#477BC4]">
-                      <User className="h-10 w-10" />
-                    </div>
-                  )}
+                  <UserAvatar
+                    src={data.student.photoUrl}
+                    name={data.student.profile?.fullName || data.student.fullName}
+                    shape="rounded"
+                    sizeClass="h-24 w-24"
+                    iconClass="h-10 w-10"
+                  />
                   <div>
                     <p className="text-xs font-semibold text-[#477BC4]">
                       {data.student.studentRegId || 'Unassigned ID'}
