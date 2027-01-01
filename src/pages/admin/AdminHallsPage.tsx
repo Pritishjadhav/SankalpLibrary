@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRightLeft,
   Clock,
   Loader2,
   Plus,
+  RefreshCw,
   Settings2,
   Upload,
   Wrench,
@@ -148,13 +149,18 @@ export default function AdminHallsPage() {
   const [searchParams] = useSearchParams();
   const requestedHallId = searchParams.get('hallId') || '';
 
+  const seatsRequestIdRef = useRef(0);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [hallsRes, slotsRes] = await Promise.all([
-        apiFetch<{ success: boolean; halls: HallItem[] }>('/api/admin/ops/halls'),
+        apiFetch<{ success: boolean; halls: HallItem[] }>('/api/admin/ops/halls', {
+          cache: 'no-store',
+        }),
         apiFetch<{ success: boolean; timeSlots: TimeSlotItem[] }>(
           '/api/admin/ops/time-slots',
+          { cache: 'no-store' },
         ),
       ]);
       setHalls(hallsRes.halls);
@@ -178,6 +184,7 @@ export default function AdminHallsPage() {
 
   const loadSeats = useCallback(async (hallId: string) => {
     if (!hallId) return;
+    const reqId = ++seatsRequestIdRef.current;
     setLoadingSeats(true);
     try {
       const res = await apiFetch<{
@@ -191,18 +198,37 @@ export default function AdminHallsPage() {
           } | null;
         };
         seats: SeatNode[];
-      }>(`/api/admin/ops/halls/${hallId}/seats`);
+      }>(`/api/admin/ops/halls/${hallId}/seats`, { cache: 'no-store' });
+      if (reqId !== seatsRequestIdRef.current) return;
       setSeats(res.seats);
       setLayout(res.hall.layout);
     } catch (err) {
+      if (reqId !== seatsRequestIdRef.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load seat map.');
     } finally {
-      setLoadingSeats(false);
+      if (reqId === seatsRequestIdRef.current) {
+        setLoadingSeats(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (selectedHallId) void loadSeats(selectedHallId);
+  }, [selectedHallId, loadSeats]);
+
+  useEffect(() => {
+    if (!selectedHallId) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadSeats(selectedHallId);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [selectedHallId, loadSeats]);
 
   const availableSeatsForTransfer = useMemo(
@@ -475,10 +501,37 @@ export default function AdminHallsPage() {
                       Click any seat to inspect occupant details, transfer
                       seats, or toggle maintenance.
                     </p>
+                    {seats.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-2 text-[11px] font-semibold">
+                        <span className="rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[#29384C]">
+                          Total: {seats.length}
+                        </span>
+                        <span className="rounded-md bg-[#ECFDF5] px-2 py-0.5 text-[#047857]">
+                          Available: {seats.filter((s) => s.availabilityStatus === 'AVAILABLE').length}
+                        </span>
+                        <span className="rounded-md bg-[#FFF1F2] px-2 py-0.5 text-[#BE123C]">
+                          Confirmed: {seats.filter((s) => s.availabilityStatus === 'CONFIRMED').length}
+                        </span>
+                        <span className="rounded-md bg-[#FFF7ED] px-2 py-0.5 text-[#C2410C]">
+                          Temp Reserved: {seats.filter((s) => s.availabilityStatus === 'TEMP_RESERVED').length}
+                        </span>
+                        <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 text-[#4B5563]">
+                          Blocked: {seats.filter((s) => s.availabilityStatus === 'MAINTENANCE').length}
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
-                  {loadingSeats ? (
-                    <Loader2 className="h-4 w-4 animate-spin text-[#477BC4]" />
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void loadSeats(selectedHall.id)}
+                    disabled={loadingSeats}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF] disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${loadingSeats ? 'animate-spin' : ''}`}
+                    />
+                    Refresh
+                  </button>
                 </div>
 
                 <div className="mt-4">

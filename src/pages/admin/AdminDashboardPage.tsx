@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
@@ -378,8 +378,10 @@ export default function AdminDashboardPage() {
   const [selectedCabin, setSelectedCabin] = useState<
     AdminHallSeatsResponse['seats'][number] | null
   >(null);
+  const statsRequestIdRef = useRef(0);
 
   const fetchStats = useCallback(async () => {
+    const reqId = ++statsRequestIdRef.current;
     const params = new URLSearchParams({ datePreset });
     if (datePreset === 'custom' && customFrom && customTo) {
       params.set('from', customFrom);
@@ -393,11 +395,13 @@ export default function AdminDashboardPage() {
         const res = await apiFetch<OpsStatsResponse>(url, {
           cache: 'no-store',
         });
+        if (reqId !== statsRequestIdRef.current) return;
         setData(res);
         setError('');
         setLoading(false);
         return;
       } catch (err) {
+        if (reqId !== statsRequestIdRef.current) return;
         const status = (err as { status?: number } | undefined)?.status;
         const isTransient =
           status === undefined || status === 0 || status >= 500;
@@ -421,7 +425,18 @@ export default function AdminDashboardPage() {
     const timer = window.setInterval(() => {
       void fetchStats();
     }, 30_000);
-    return () => window.clearInterval(timer);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchStats();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [fetchStats]);
 
   // Auto-refresh whenever a real-time SSE notification arrives
@@ -439,6 +454,7 @@ export default function AdminDashboardPage() {
     try {
       const res = await apiFetch<AdminHallSeatsResponse>(
         `/api/admin/ops/halls/${hall.id}/seats`,
+        { cache: 'no-store' },
       );
       setHallSeatsData(res);
     } catch {
@@ -521,7 +537,7 @@ export default function AdminDashboardPage() {
                   Library Overview
                 </h2>
                 <span className="text-[11px] font-medium text-[#64748B]">
-                  Live PostgreSQL totals • {s.overallOccupancyPct}% occupied
+                  Live database totals • {s.overallOccupancyPct}% occupied
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">

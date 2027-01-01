@@ -43,6 +43,17 @@ export function createApp() {
   app.use(cookieParser());
   app.use(express.json({ limit: '64kb' }));
 
+  app.use('/api', (req, res, next) => {
+    if (req.path !== '/health') {
+      res.setHeader(
+        'Cache-Control',
+        'private, no-store, no-cache, must-revalidate',
+      );
+      res.setHeader('Pragma', 'no-cache');
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     res.json({ status: 'ok', service: 'sankalp-abhyasika-api' });
   });

@@ -134,6 +134,17 @@ bookingRouter.get('/halls', async (req, res) => {
         status: 'ACTIVE',
         startDate: { lte: endDate },
         endDate: { gte: startDate },
+        booking: {
+          bookingStatus: {
+            in: [
+              'CONFIRMED',
+              'CHECKOUT_HOLD',
+              'PAYMENT_UNDER_REVIEW',
+              'ADDITIONAL_INFO_REQUIRED',
+            ],
+          },
+          student: { deletedAt: null },
+        },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
       select: {
@@ -311,6 +322,17 @@ bookingRouter.get('/halls/:hallId/seats', async (req, res) => {
         status: 'ACTIVE',
         startDate: { lte: endDate },
         endDate: { gte: startDate },
+        booking: {
+          bookingStatus: {
+            in: [
+              'CONFIRMED',
+              'CHECKOUT_HOLD',
+              'PAYMENT_UNDER_REVIEW',
+              'ADDITIONAL_INFO_REQUIRED',
+            ],
+          },
+          student: { deletedAt: null },
+        },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
       include: {

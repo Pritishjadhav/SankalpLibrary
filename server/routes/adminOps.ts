@@ -210,7 +210,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         },
       }),
       prisma.hall.findMany({
-        where: hallId ? { id: hallId } : undefined,
+        where: hallId ? { id: hallId } : { isActive: true },
         orderBy: { displayOrder: 'asc' },
         include: {
           seats: {
@@ -1337,6 +1337,17 @@ adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
         status: 'ACTIVE',
         startDate: { lte: targetDate },
         endDate: { gte: targetDate },
+        booking: {
+          bookingStatus: {
+            in: [
+              'CONFIRMED',
+              'CHECKOUT_HOLD',
+              'PAYMENT_UNDER_REVIEW',
+              'ADDITIONAL_INFO_REQUIRED',
+            ],
+          },
+          student: { deletedAt: null },
+        },
         OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
       },
       include: {
@@ -1450,7 +1461,7 @@ adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
     }
 
     const seats = hall.seats.map((s) => {
-      if (s.status === 'MAINTENANCE') {
+      if (s.status === 'MAINTENANCE' || hall.isUnderMaintenance) {
         return { ...s, availabilityStatus: 'MAINTENANCE' as const, occupant: null };
       }
       const match = seatMap.get(s.id);
@@ -1461,9 +1472,18 @@ adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
       };
     });
 
+    const stats = {
+      totalSeats: seats.length,
+      availableSeats: seats.filter((s) => s.availabilityStatus === 'AVAILABLE').length,
+      confirmedSeats: seats.filter((s) => s.availabilityStatus === 'CONFIRMED').length,
+      tempReservedSeats: seats.filter((s) => s.availabilityStatus === 'TEMP_RESERVED').length,
+      maintenanceSeats: seats.filter((s) => s.availabilityStatus === 'MAINTENANCE').length,
+    };
+
     return res.json({
       success: true,
       date: dateIso,
+      stats,
       hall: {
         id: hall.id,
         code: hall.code,

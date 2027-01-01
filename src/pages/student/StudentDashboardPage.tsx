@@ -98,7 +98,18 @@ export default function StudentDashboardPage() {
     const timer = window.setInterval(() => {
       void loadDashboardData();
     }, 30_000);
-    return () => window.clearInterval(timer);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadDashboardData();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
   }, [loadDashboardData]);
 
   return (
@@ -118,8 +129,8 @@ export default function StudentDashboardPage() {
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#B45309]">
                   Please complete your personal details, residential address,
-                  identity verification document, and academic information so
-                  the Sankalp Library administration can verify your record.
+                  and academic information so the Sankalp Abhyasika
+                  administration can verify your record.
                 </p>
               </div>
             </div>

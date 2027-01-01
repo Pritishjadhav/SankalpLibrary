@@ -519,21 +519,31 @@ adminRouter.get('/stats', async (_req, res) => {
       newRegistrationsThisMonth,
       recentUsers,
     ] = await Promise.all([
-      prisma.user.count({ where: { role: 'STUDENT' } }),
-      prisma.studentProfile.count({ where: { isComplete: true } }),
-      prisma.studentProfile.count({ where: { gender: 'Male' } }),
-      prisma.studentProfile.count({ where: { gender: 'Female' } }),
+      prisma.user.count({ where: { role: 'STUDENT', deletedAt: null } }),
       prisma.studentProfile.count({
-        where: { gender: { in: ['Other', 'Prefer not to say'] } },
+        where: { isComplete: true, user: { deletedAt: null } },
+      }),
+      prisma.studentProfile.count({
+        where: { gender: 'Male', user: { deletedAt: null } },
+      }),
+      prisma.studentProfile.count({
+        where: { gender: 'Female', user: { deletedAt: null } },
+      }),
+      prisma.studentProfile.count({
+        where: {
+          gender: { in: ['Other', 'Prefer not to say'] },
+          user: { deletedAt: null },
+        },
       }),
       prisma.user.count({
         where: {
           role: 'STUDENT',
+          deletedAt: null,
           createdAt: { gte: startOfMonth },
         },
       }),
       prisma.user.findMany({
-        where: { role: 'STUDENT' },
+        where: { role: 'STUDENT', deletedAt: null },
         orderBy: { createdAt: 'desc' },
         take: 6,
         select: {
