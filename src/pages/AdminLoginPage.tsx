@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertCircle,
@@ -13,7 +13,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import type { z } from 'zod';
 import { AmbientBackground } from '../components/AmbientBackground';
 import { BrandLogo } from '../components/BrandLogo';
-import { useAuth } from '../context/AuthContext';
+import { type AuthSessionUser, useAuth } from '../context/AuthContext';
 import { loginSchema } from '../schemas/authSchema';
 import { apiFetch } from '../services/apiClient';
 import { cn } from '../utils/cn';
@@ -22,10 +22,19 @@ type LoginValues = z.input<typeof loginSchema>;
 
 export default function AdminLoginPage() {
   const navigate = useNavigate();
-  const { refreshUser } = useAuth();
+  const { user, loading: authLoading, verifySessionAfterLogin } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && user?.role === 'ADMIN') {
+      navigate(
+        user.mustChangePassword ? '/admin/profile' : '/admin/dashboard',
+        { replace: true },
+      );
+    }
+  }, [authLoading, user, navigate]);
 
   const {
     register,
@@ -47,12 +56,21 @@ export default function AdminLoginPage() {
     setServerError('');
 
     try {
-      await apiFetch('/api/auth/login', {
+      const loginRes = await apiFetch<{
+        success: boolean;
+        user?: AuthSessionUser;
+      }>('/api/auth/login', {
         method: 'POST',
+        cache: 'no-store',
         body: JSON.stringify({ ...values, role: 'ADMIN' }),
       });
-      await refreshUser();
-      navigate('/admin/dashboard', { replace: true });
+      const verifiedUser = await verifySessionAfterLogin(loginRes.user);
+      navigate(
+        verifiedUser.mustChangePassword
+          ? '/admin/profile'
+          : '/admin/dashboard',
+        { replace: true },
+      );
     } catch (err) {
       setServerError(
         err instanceof Error

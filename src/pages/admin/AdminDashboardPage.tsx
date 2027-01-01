@@ -380,25 +380,39 @@ export default function AdminDashboardPage() {
   >(null);
 
   const fetchStats = useCallback(async () => {
-    try {
-      const params = new URLSearchParams({ datePreset });
-      if (datePreset === 'custom' && customFrom && customTo) {
-        params.set('from', customFrom);
-        params.set('to', customTo);
+    const params = new URLSearchParams({ datePreset });
+    if (datePreset === 'custom' && customFrom && customTo) {
+      params.set('from', customFrom);
+      params.set('to', customTo);
+    }
+    const url = `/api/admin/ops/stats?${params.toString()}`;
+    const maxAttempts = 3;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        const res = await apiFetch<OpsStatsResponse>(url, {
+          cache: 'no-store',
+        });
+        setData(res);
+        setError('');
+        setLoading(false);
+        return;
+      } catch (err) {
+        const status = (err as { status?: number } | undefined)?.status;
+        const isTransient =
+          status === undefined || status === 0 || status >= 500;
+        if (isTransient && attempt < maxAttempts) {
+          await new Promise((r) => globalThis.setTimeout(r, 500 * attempt));
+          continue;
+        }
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to load dashboard statistics.',
+        );
+        setLoading(false);
+        return;
       }
-      const res = await apiFetch<OpsStatsResponse>(
-        `/api/admin/ops/stats?${params.toString()}`,
-      );
-      setData(res);
-      setError('');
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to load dashboard statistics.',
-      );
-    } finally {
-      setLoading(false);
     }
   }, [datePreset, customFrom, customTo]);
 
@@ -454,10 +468,23 @@ export default function AdminDashboardPage() {
         {error ? (
           <div
             role="alert"
-            className="flex items-start gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
           >
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-            <span>{error}</span>
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void fetchStats();
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FCA5A5] bg-white px-3 py-1.5 text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
           </div>
         ) : null}
 
@@ -472,7 +499,18 @@ export default function AdminDashboardPage() {
           </div>
         ) : !s || !fin || !mem || !an ? (
           <div className="rounded-2xl border border-[#E3EAF2] bg-white p-6 text-center text-xs text-[#64748B]">
-            Unable to display dashboard metrics right now.
+            <p>Unable to display dashboard metrics right now.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoading(true);
+                void fetchStats();
+              }}
+              className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#477BC4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3A68A9]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry Loading Dashboard
+            </button>
           </div>
         ) : (
           <>

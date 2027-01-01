@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   AlertCircle,
@@ -14,7 +14,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { z } from 'zod';
 import { AmbientBackground } from '../components/AmbientBackground';
 import { BrandLogo } from '../components/BrandLogo';
-import { useAuth } from '../context/AuthContext';
+import { type AuthSessionUser, useAuth } from '../context/AuthContext';
 import { loginSchema } from '../schemas/authSchema';
 import { apiFetch } from '../services/apiClient';
 import { cn } from '../utils/cn';
@@ -24,11 +24,17 @@ type LoginValues = z.input<typeof loginSchema>;
 export default function StudentLoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { refreshUser } = useAuth();
+  const { user, loading: authLoading, verifySessionAfterLogin } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState('');
   const [accountDeleted, setAccountDeleted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!authLoading && user?.role === 'STUDENT') {
+      navigate('/student/dashboard', { replace: true });
+    }
+  }, [authLoading, user, navigate]);
 
   const successMessage = (
     location.state as { successMessage?: string } | null
@@ -55,11 +61,15 @@ export default function StudentLoginPage() {
     setAccountDeleted(false);
 
     try {
-      await apiFetch('/api/auth/login', {
+      const loginRes = await apiFetch<{
+        success: boolean;
+        user?: AuthSessionUser;
+      }>('/api/auth/login', {
         method: 'POST',
+        cache: 'no-store',
         body: JSON.stringify({ ...values, role: 'STUDENT' }),
       });
-      await refreshUser();
+      await verifySessionAfterLogin(loginRes.user);
       navigate('/student/dashboard', { replace: true });
     } catch (err) {
       const msg =
