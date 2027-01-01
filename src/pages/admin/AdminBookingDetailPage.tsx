@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { ArrowLeft, Download, Eye, Loader2 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { OfflineDepositVerificationCard } from '../../components/OfflineDepositVerificationCard';
+import {
+  buildPaymentProofUrl,
+  PaymentProofModal,
+  PaymentProofPreview,
+  type PaymentProofItem,
+} from '../../components/PaymentProofViewer';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
 
@@ -39,17 +45,44 @@ interface BookingDetail {
   payments: Array<{
     id: string;
     receiptNumber: string | null;
+    cashReceiptNo?: string | null;
     amountPaise: number;
     method: string;
     status: string;
     transactionRef: string | null;
+    paymentDate?: string | null;
+    createdAt?: string;
+    proofs?: PaymentProofItem[];
   }>;
+}
+
+function formatPaymentDateIst(value?: string | null): string {
+  if (!value) return 'N/A';
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value.slice(0, 10);
+  return parsed.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+function formatPaymentMethodLabel(method: string): string {
+  if (method === 'CASH') return 'Cash (Library Reception)';
+  if (method === 'UPI_QR') return 'UPI / QR Code';
+  if (method === 'BANK_TRANSFER') return 'Bank Transfer';
+  return method;
 }
 
 export default function AdminBookingDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [booking, setBooking] = useState<BookingDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [activeProofModal, setActiveProofModal] = useState<{
+    paymentId: string;
+    proof: PaymentProofItem;
+  } | null>(null);
 
   const loadBooking = useCallback(() => {
     if (!id) return;
@@ -188,40 +221,111 @@ export default function AdminBookingDetailPage() {
               </div>
 
               {booking.payments.length > 0 ? (
-                <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4">
+                <div className="mt-5 space-y-3 border-t border-[#E3EAF2] pt-4">
                   <p className="text-xs font-bold text-[#29384C]">
                     Payments Recorded
                   </p>
-                  {booking.payments.map((p) => (
-                    <div
-                      key={p.id}
-                      className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3 text-xs"
-                    >
-                      <div className="flex justify-between font-semibold">
-                        <span>
-                          {p.method} • ₹
-                          {(p.amountPaise / 100).toLocaleString('en-IN')}
-                        </span>
-                        <span className="text-[#477BC4]">{p.status}</span>
+                  {booking.payments.map((p) => {
+                    const latestProof = p.proofs?.[0] ?? null;
+                    return (
+                      <div
+                        key={p.id}
+                        className="space-y-3 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                          <span className="text-[#29384C]">
+                            {formatPaymentMethodLabel(p.method)} • ₹
+                            {(p.amountPaise / 100).toLocaleString('en-IN')}
+                          </span>
+                          <span className="rounded-full bg-[#EEF4FF] px-2.5 py-0.5 text-[11px] font-bold text-[#477BC4]">
+                            {p.status}
+                          </span>
+                        </div>
+
+                        <dl className="grid gap-1.5 text-[11px] sm:grid-cols-2">
+                          <div className="flex justify-between gap-2 sm:block">
+                            <dt className="text-[#64748B]">Payment Date</dt>
+                            <dd className="font-semibold text-[#29384C]">
+                              {formatPaymentDateIst(
+                                p.paymentDate || p.createdAt,
+                              )}
+                            </dd>
+                          </div>
+                          {p.transactionRef ? (
+                            <div className="flex justify-between gap-2 sm:block">
+                              <dt className="text-[#64748B]">UTR Number</dt>
+                              <dd className="break-all font-semibold text-[#29384C]">
+                                {p.transactionRef}
+                              </dd>
+                            </div>
+                          ) : null}
+                          {p.receiptNumber || p.cashReceiptNo ? (
+                            <div className="flex justify-between gap-2 sm:block">
+                              <dt className="text-[#64748B]">Receipt Number</dt>
+                              <dd className="font-semibold text-[#29384C]">
+                                {p.receiptNumber || p.cashReceiptNo}
+                              </dd>
+                            </div>
+                          ) : null}
+                        </dl>
+
+                        <div className="space-y-2 border-t border-[#E3EAF2] pt-3">
+                          <p className="text-[11px] font-semibold text-[#29384C]">
+                            Uploaded Payment Proof
+                          </p>
+                          <PaymentProofPreview
+                            paymentId={p.id}
+                            proof={latestProof}
+                            compact
+                            onOpenModal={(proof) =>
+                              setActiveProofModal({ paymentId: p.id, proof })
+                            }
+                          />
+                          {latestProof ? (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveProofModal({
+                                    paymentId: p.id,
+                                    proof: latestProof,
+                                  })
+                                }
+                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                View Payment Proof
+                              </button>
+                              <a
+                                href={buildPaymentProofUrl(
+                                  p.id,
+                                  latestProof.id,
+                                  { download: true },
+                                )}
+                                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-3.5 py-2 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Download Payment Proof
+                              </a>
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
-                      {p.receiptNumber ? (
-                        <p className="mt-0.5 text-[11px] text-[#64748B]">
-                          Receipt: {p.receiptNumber}
-                        </p>
-                      ) : null}
-                      {p.transactionRef ? (
-                        <p className="text-[11px] text-[#64748B]">
-                          UTR: {p.transactionRef}
-                        </p>
-                      ) : null}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : null}
             </div>
           </div>
         )}
       </div>
+
+      <PaymentProofModal
+        open={Boolean(activeProofModal)}
+        paymentId={activeProofModal?.paymentId ?? ''}
+        proof={activeProofModal?.proof ?? null}
+        onClose={() => setActiveProofModal(null)}
+      />
     </DashboardLayout>
   );
 }

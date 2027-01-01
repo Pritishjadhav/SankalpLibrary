@@ -2227,7 +2227,10 @@ adminOpsRouter.get('/bookings/:id', async (req: Request, res: Response) => {
       seat: true,
       timeSlot: true,
       plan: true,
-      payments: { include: { proofs: true } },
+      payments: {
+        orderBy: { createdAt: 'desc' },
+        include: { proofs: { orderBy: { submittedAt: 'desc' } } },
+      },
       membership: true,
       ticket: true,
       refunds: true,
@@ -2627,7 +2630,7 @@ adminOpsRouter.get(
               plan: true,
             },
           },
-          proofs: true,
+          proofs: { orderBy: { submittedAt: 'desc' } },
         },
       });
       if (!payment) {
@@ -2755,8 +2758,15 @@ adminOpsRouter.get(
   '/payments/:paymentId/proof',
   async (req: Request, res: Response) => {
     const paymentId = String(req.params.paymentId);
+    const requestedProofId =
+      typeof req.query.proofId === 'string' && req.query.proofId.trim()
+        ? req.query.proofId.trim()
+        : undefined;
     const proof = await prisma.paymentProof.findFirst({
-      where: { paymentId },
+      where: {
+        paymentId,
+        ...(requestedProofId ? { id: requestedProofId } : {}),
+      },
       orderBy: { submittedAt: 'desc' },
     });
     if (!proof) {
@@ -2764,15 +2774,36 @@ adminOpsRouter.get(
         .status(404)
         .json({ success: false, message: 'No payment proof uploaded.' });
     }
-    const buf = await readPrivateObjectBuffer(proof.storageKey);
-    res.setHeader('Content-Type', proof.mimeType);
-    if (req.query.download === '1') {
-      res.setHeader(
-        'Content-Disposition',
-        `attachment; filename="${proof.originalName}"`,
-      );
+    try {
+      const buf = await readPrivateObjectBuffer(proof.storageKey);
+      const rawMime = (proof.mimeType || 'application/octet-stream').trim();
+      const contentType =
+        rawMime.toLowerCase() === 'image/jpg' ? 'image/jpeg' : rawMime;
+      const safeName = (proof.originalName || 'payment-proof')
+        .replace(/["\r\n\\]/g, '_')
+        .slice(0, 150);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1') {
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${safeName}"`,
+        );
+      } else {
+        res.setHeader(
+          'Content-Disposition',
+          `inline; filename="${safeName}"`,
+        );
+      }
+      return res.send(buf);
+    } catch (err) {
+      console.error('[AdminOps PaymentProof] Failed to read proof object:', err);
+      return res.status(404).json({
+        success: false,
+        message: 'Payment proof file could not be retrieved.',
+      });
     }
-    return res.send(buf);
   },
 );
 

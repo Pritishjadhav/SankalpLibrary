@@ -6,12 +6,17 @@ import {
   Eye,
   Loader2,
   User,
-  X,
   XCircle,
 } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { OfflineDepositVerificationCard } from '../../components/OfflineDepositVerificationCard';
+import {
+  buildPaymentProofUrl,
+  PaymentProofModal,
+  PaymentProofPreview,
+  type PaymentProofItem,
+} from '../../components/PaymentProofViewer';
 import { apiFetch } from '../../services/apiClient';
 import { ADMIN_NAV_ITEMS } from './AdminDashboardPage';
 
@@ -61,7 +66,7 @@ interface PaymentApprovalDetail {
     seat: { seatNumber: string };
     plan: { name: string; durationValue: number; durationUnit: string };
   };
-  proofs: Array<{ id: string; originalName: string; mimeType: string }>;
+  proofs: PaymentProofItem[];
 }
 
 export default function AdminPaymentApprovalDetailPage() {
@@ -357,14 +362,22 @@ export default function AdminPaymentApprovalDetailPage() {
                       View Payment Proof
                     </button>
                     <a
-                      href={`/api/admin/ops/payments/${payment.id}/proof?download=1`}
+                      href={buildPaymentProofUrl(
+                        payment.id,
+                        payment.proofs[0].id,
+                        { download: true },
+                      )}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-4 py-2 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
                     >
                       <Download className="h-4 w-4" />
                       Download Payment Proof
                     </a>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="mt-5 border-t border-[#E3EAF2] pt-4 text-xs font-medium text-[#64748B]">
+                    No payment proof uploaded
+                  </p>
+                )}
 
                 <div className="mt-5">
                   <OfflineDepositVerificationCard
@@ -424,25 +437,11 @@ export default function AdminPaymentApprovalDetailPage() {
               <h3 className="mb-3 text-sm font-bold text-[#29384C]">
                 Uploaded Receipt / Proof
               </h3>
-              {payment.proofs.length > 0 ? (
-                payment.proofs[0].mimeType === 'application/pdf' ? (
-                  <iframe
-                    title="Payment Proof PDF"
-                    src={`/api/admin/ops/payments/${payment.id}/proof`}
-                    className="h-96 w-full rounded-xl border border-[#E3EAF2]"
-                  />
-                ) : (
-                  <img
-                    src={`/api/admin/ops/payments/${payment.id}/proof`}
-                    alt="Uploaded payment proof"
-                    className="max-h-96 w-full rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] object-contain"
-                  />
-                )
-              ) : (
-                <p className="py-12 text-center text-xs text-[#64748B]">
-                  No receipt file attached.
-                </p>
-              )}
+              <PaymentProofPreview
+                paymentId={payment.id}
+                proof={payment.proofs[0]}
+                onOpenModal={() => setProofPreviewOpen(true)}
+              />
             </div>
           </div>
         )}
@@ -530,28 +529,13 @@ export default function AdminPaymentApprovalDetailPage() {
       ) : null}
 
       {/* Fullscreen Proof Modal */}
-      {proofPreviewOpen && payment ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#29384C]/45 p-4 backdrop-blur-[2px]">
-          <div className="relative w-full max-w-3xl rounded-2xl bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-[#E3EAF2] pb-2">
-              <h3 className="text-sm font-bold text-[#29384C]">
-                Payment Proof Preview
-              </h3>
-              <button
-                type="button"
-                onClick={() => setProofPreviewOpen(false)}
-                className="cursor-pointer rounded-lg p-1 text-[#64748B]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <img
-              src={`/api/admin/ops/payments/${payment.id}/proof`}
-              alt="Payment proof"
-              className="max-h-[75vh] w-full rounded-xl object-contain"
-            />
-          </div>
-        </div>
+      {payment ? (
+        <PaymentProofModal
+          open={proofPreviewOpen}
+          paymentId={payment.id}
+          proof={payment.proofs[0] ?? null}
+          onClose={() => setProofPreviewOpen(false)}
+        />
       ) : null}
     </DashboardLayout>
   );
