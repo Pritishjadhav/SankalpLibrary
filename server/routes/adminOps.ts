@@ -2808,12 +2808,96 @@ adminOpsRouter.post(
         const settings = await prisma.paymentSettings.findUnique({
           where: { id: 'default' },
         });
+        const fallbackDepositPaise =
+          booking.plan.depositPaise > 0
+            ? booking.plan.depositPaise
+            : (settings?.globalDepositPaise ?? 0);
         const verifiedPaise =
-          amountPaise && amountPaise > 0
+          typeof amountPaise === 'number'
             ? amountPaise
-            : booking.plan.depositPaise > 0
-              ? booking.plan.depositPaise
-              : (settings?.globalDepositPaise ?? 0);
+            : fallbackDepositPaise;
+
+        if (verifiedPaise === 0) {
+          const nextTotalPayablePaise = Math.max(
+            0,
+            booking.baseFeePaise +
+              booking.extraChargesPaise -
+              booking.discountPaise,
+          );
+          const nextPaymentStatus =
+            booking.paidPaise >= nextTotalPayablePaise
+              ? 'VERIFIED'
+              : booking.paymentStatus;
+
+          await prisma.$transaction(async (tx) => {
+            await tx.booking.update({
+              where: { id: booking.id },
+              data: {
+                depositVerificationStatus: 'EXEMPTED',
+                verifiedDepositPaise: 0,
+                depositPaise: 0,
+                totalPayablePaise: nextTotalPayablePaise,
+                paymentStatus: nextPaymentStatus,
+                depositVerifiedAt: now,
+                depositVerifiedById: req.authUser!.id,
+                depositVerificationNote: remarks ?? null,
+                depositPaidMethod: null,
+                depositPaidDate: null,
+              },
+            });
+
+            await tx.user.update({
+              where: { id: booking.studentId },
+              data: {
+                depositExempted: true,
+                depositExemptedAt: now,
+                depositExemptedById: req.authUser!.id,
+                depositExemptionNote: remarks ?? null,
+              },
+            });
+
+            await tx.auditLog.create({
+              data: {
+                actorUserId: req.authUser!.id,
+                targetUserId: booking.studentId,
+                action: 'ADMIN_DEPOSIT_EXEMPTED',
+                resourceType: 'Booking',
+                resourceId: booking.id,
+                metadata: {
+                  bookingCode: booking.bookingCode,
+                  requiredDepositPaise: 0,
+                  remarks: remarks ?? null,
+                },
+              },
+            });
+          });
+
+          await createNotification({
+            userId: booking.studentId,
+            title: 'Refundable Deposit Exempted',
+            message: `No refundable deposit payment is required for ${booking.bookingCode}${remarks ? `. Note: ${remarks}` : '.'}`,
+            type: 'PAYMENT_VERIFIED',
+            linkUrl: '/student/bookings',
+            bookingId: booking.id,
+            eventKey: `deposit-exempted:${booking.id}:${now.getTime()}`,
+          });
+
+          return res.json({
+            success: true,
+            message: 'Refundable deposit exempted (₹0) successfully.',
+          });
+        }
+
+        const nextTotalPayablePaise = Math.max(
+          0,
+          booking.baseFeePaise +
+            booking.extraChargesPaise -
+            booking.discountPaise,
+        );
+        const nextPaymentStatus =
+          booking.paidPaise >= nextTotalPayablePaise
+            ? 'VERIFIED'
+            : booking.paymentStatus;
 
         await prisma.$transaction(async (tx) => {
           await tx.booking.update({
@@ -2821,6 +2905,9 @@ adminOpsRouter.post(
             data: {
               depositVerificationStatus: 'VERIFIED',
               verifiedDepositPaise: verifiedPaise,
+              depositPaise: 0,
+              totalPayablePaise: nextTotalPayablePaise,
+              paymentStatus: nextPaymentStatus,
               depositVerifiedAt: now,
               depositVerifiedById: req.authUser!.id,
               depositVerificationNote: remarks ?? null,
@@ -2829,21 +2916,39 @@ adminOpsRouter.post(
             },
           });
 
+          await tx.user.update({
+            where: { id: booking.studentId },
+            data: {
+              depositExempted: false,
+            },
+          });
+
           const existingDeposit = await tx.depositTransaction.findFirst({
             where: { bookingId: booking.id, status: 'COLLECTED' },
           });
-          if (!existingDeposit && verifiedPaise > 0) {
+          if (!existingDeposit) {
             await tx.depositTransaction.create({
               data: {
                 userId: booking.studentId,
                 bookingId: booking.id,
                 amountPaise: verifiedPaise,
                 status: 'COLLECTED',
-                collectedAt: paymentDate ? new Date(paymentDate) : now,
                 processedById: req.authUser!.id,
                 remarks:
                   remarks ||
-                  `Verified offline deposit (${paymentMethod ?? 'CASH'}) for Old Admission`,
+                  `Verified previous deposit (${paymentMethod ?? 'CASH'}${paymentDate ? ` on ${paymentDate}` : ''}) for Old Admission`,
+              },
+            });
+          } else if (existingDeposit.amountPaise !== verifiedPaise || remarks) {
+            await tx.depositTransaction.update({
+              where: { id: existingDeposit.id },
+              data: {
+                amountPaise: verifiedPaise,
+                processedById: req.authUser!.id,
+                remarks:
+                  remarks ||
+                  existingDeposit.remarks ||
+                  `Verified previous deposit (${paymentMethod ?? 'CASH'}${paymentDate ? ` on ${paymentDate}` : ''}) for Old Admission`,
               },
             });
           }
@@ -2873,12 +2978,12 @@ adminOpsRouter.post(
           type: 'PAYMENT_VERIFIED',
           linkUrl: '/student/bookings',
           bookingId: booking.id,
-          eventKey: `deposit-verified:${booking.id}`,
+          eventKey: `deposit-verified:${booking.id}:${now.getTime()}`,
         });
 
         return res.json({
           success: true,
-          message: 'Previous refundable deposit verified successfully.',
+          message: 'Refundable deposit verified successfully.',
         });
       }
 
