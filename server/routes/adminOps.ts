@@ -2786,6 +2786,7 @@ const verifyDepositSchema = z.object({
 
 const confirmSeatWithDepositSchema = z.object({
   amountPaise: z.number().int().min(0),
+  decision: z.enum(['VERIFIED', 'REJECTED', 'EXEMPTED']).optional(),
   remarks: z.string().trim().max(400).optional(),
 });
 
@@ -3135,7 +3136,7 @@ adminOpsRouter.post(
         });
       }
 
-      const { amountPaise, remarks } = parsed.data;
+      const { amountPaise, decision, remarks } = parsed.data;
       const bookingId = String(req.params.bookingId);
       const booking = await prisma.booking.findUnique({
         where: { id: bookingId },
@@ -3189,7 +3190,8 @@ adminOpsRouter.post(
         });
       }
 
-      const isExempted = amountPaise === 0;
+      const isExempted = decision === 'EXEMPTED' || amountPaise === 0;
+      const isAlreadyPaid = !isExempted && decision === 'VERIFIED';
       const now = new Date();
       const todayIso = getKolkataTodayIso();
       const todayDate = parseCalendarDate(todayIso);
@@ -3230,8 +3232,15 @@ adminOpsRouter.post(
           finalPaidPaise += pendingPayment.amountPaise;
         }
 
-        const finalTotalPayablePaise = requiredMembershipPaise + amountPaise;
-        const nextDepositStatus = isExempted ? 'EXEMPTED' : 'REJECTED';
+        const effectiveBookingDepositPaise =
+          isExempted || isAlreadyPaid ? 0 : amountPaise;
+        const finalTotalPayablePaise =
+          requiredMembershipPaise + effectiveBookingDepositPaise;
+        const nextDepositStatus = isExempted
+          ? 'EXEMPTED'
+          : isAlreadyPaid
+            ? 'VERIFIED'
+            : 'REJECTED';
         const nextPaymentStatus =
           finalPaidPaise >= finalTotalPayablePaise ? 'VERIFIED' : 'PARTIALLY_PAID';
 
@@ -3241,7 +3250,8 @@ adminOpsRouter.post(
             bookingStatus: 'CONFIRMED',
             paymentStatus: nextPaymentStatus,
             paidPaise: finalPaidPaise,
-            depositPaise: amountPaise,
+            depositPaise: effectiveBookingDepositPaise,
+            verifiedDepositPaise: isAlreadyPaid ? amountPaise : isExempted ? 0 : booking.verifiedDepositPaise,
             totalPayablePaise: finalTotalPayablePaise,
             depositVerificationStatus: nextDepositStatus,
             depositVerifiedAt: now,
@@ -3251,6 +3261,26 @@ adminOpsRouter.post(
             adminRemarks: remarks ?? booking.adminRemarks ?? null,
           },
         });
+
+        if (isAlreadyPaid && amountPaise > 0) {
+          const existingDep = await tx.depositTransaction.findFirst({
+            where: { bookingId: booking.id, status: 'COLLECTED' },
+          });
+          if (!existingDep) {
+            await tx.depositTransaction.create({
+              data: {
+                userId: booking.studentId,
+                bookingId: booking.id,
+                amountPaise,
+                status: 'COLLECTED',
+                processedById: req.authUser!.id,
+                remarks:
+                  remarks ||
+                  'Verified previous refundable deposit during seat confirmation',
+              },
+            });
+          }
+        }
 
         await tx.user.update({
           where: { id: booking.studentId },

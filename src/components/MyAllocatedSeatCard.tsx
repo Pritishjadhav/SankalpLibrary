@@ -44,6 +44,7 @@ export interface AllocatedBookingRecord {
   admissionType?: string;
   depositVerificationStatus?: string;
   depositPaise?: number;
+  verifiedDepositPaise?: number;
   paidPaise?: number;
   totalPayablePaise?: number;
   cancellationRequests?: CancellationRequestItem[];
@@ -480,7 +481,17 @@ export function MyAllocatedSeatCard({
           </div>
         ) : booking.depositVerificationStatus === 'EXEMPTED' ? (
           <div className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-2.5 text-xs font-medium text-[#15803D]">
-            Refundable Deposit Status: <strong>Exempted (Not Required)</strong>
+            <strong>Refundable Deposit: Not Required.</strong>
+          </div>
+        ) : booking.depositVerificationStatus === 'VERIFIED' &&
+          ((booking.verifiedDepositPaise ?? 0) > 0 ||
+            (booking.depositPaise ?? 0) > 0) ? (
+          <div className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-2.5 text-xs font-medium text-[#15803D]">
+            Refundable Deposit: <strong>Already Paid</strong> (₹
+            {(
+              (booking.verifiedDepositPaise || booking.depositPaise || 0) / 100
+            ).toLocaleString('en-IN')}
+            )
           </div>
         ) : null}
 

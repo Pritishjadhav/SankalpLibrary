@@ -54,14 +54,15 @@ export function OfflineDepositVerificationCard({
 }: OfflineDepositVerificationCardProps) {
   const isOld = admissionType === 'OLD_ADMISSION';
   const [selectedDecision, setSelectedDecision] = useState<
-    'VERIFIED' | 'REJECTED' | null
+    'VERIFIED' | 'REJECTED' | 'EXEMPTED' | null
   >(
     depositVerificationStatus === 'VERIFIED'
       ? 'VERIFIED'
-      : depositVerificationStatus === 'REJECTED' ||
-          depositVerificationStatus === 'EXEMPTED'
-        ? 'REJECTED'
-        : null,
+      : depositVerificationStatus === 'EXEMPTED'
+        ? 'EXEMPTED'
+        : depositVerificationStatus === 'REJECTED'
+          ? 'REJECTED'
+          : null,
   );
   const [amountRupees, setAmountRupees] = useState(
     depositVerificationStatus === 'EXEMPTED'
@@ -215,7 +216,9 @@ export function OfflineDepositVerificationCard({
         {
           method: 'POST',
           body: JSON.stringify({
-            amountPaise: parsedDepositPaise,
+            amountPaise:
+              selectedDecision === 'EXEMPTED' ? 0 : parsedDepositPaise,
+            decision: selectedDecision ?? undefined,
             remarks: remarks.trim() || undefined,
           }),
         },
@@ -331,31 +334,47 @@ export function OfflineDepositVerificationCard({
             </div>
           ) : null}
 
-          <div className="grid gap-2.5 sm:grid-cols-2">
+          <div className="grid gap-2.5 sm:grid-cols-3">
             <button
               type="button"
               onClick={() => setSelectedDecision('VERIFIED')}
-              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors ${
+              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
                 selectedDecision === 'VERIFIED'
                   ? 'border-[#059669] bg-[#ECFDF5] text-[#059669]'
                   : 'border-[#E3EAF2] bg-white text-[#29384C] hover:border-[#059669]/50'
               }`}
             >
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>Deposit Already Paid</span>
             </button>
 
             <button
               type="button"
               onClick={() => setSelectedDecision('REJECTED')}
-              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold transition-colors ${
+              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
                 selectedDecision === 'REJECTED'
                   ? 'border-[#DC2626] bg-[#FEF2F2] text-[#DC2626]'
                   : 'border-[#E3EAF2] bg-white text-[#29384C] hover:border-[#DC2626]/50'
               }`}
             >
-              <XCircle className="h-4 w-4" />
+              <XCircle className="h-4 w-4 shrink-0" />
               <span>Deposit Not Paid</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDecision('EXEMPTED');
+                setAmountRupees('0');
+              }}
+              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                selectedDecision === 'EXEMPTED'
+                  ? 'border-[#477BC4] bg-[#E8F1FC] text-[#1E4E8C]'
+                  : 'border-[#E3EAF2] bg-white text-[#29384C] hover:border-[#477BC4]/50'
+              }`}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>Deposit Not Required</span>
             </button>
           </div>
 
@@ -423,19 +442,104 @@ export function OfflineDepositVerificationCard({
                 />
               </div>
 
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleVerifyAlreadyPaid()}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
-              >
-                {busy ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                )}
-                <span>Confirm Deposit Already Paid</span>
-              </button>
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleVerifyAlreadyPaid()}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>Confirm Deposit Already Paid</span>
+                </button>
+
+                {!isAlreadyConfirmed ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleOpenConfirmSeat}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Confirm Seat</span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          {selectedDecision === 'EXEMPTED' ? (
+            <div className="space-y-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/60 p-3.5">
+              <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-2 text-[11px] font-medium text-[#065F46]">
+                Required Refundable Deposit: <strong>₹0</strong> (Deposit Not
+                Required / Exempted). No deposit payment will be collected or
+                requested from this student.
+              </div>
+
+              <div>
+                <label
+                  htmlFor="exempt-deposit-remarks"
+                  className="mb-1 block font-semibold text-[#29384C]"
+                >
+                  Admin Remarks (Optional)
+                </label>
+                <input
+                  id="exempt-deposit-remarks"
+                  type="text"
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  placeholder="e.g. Deposit exempted by administration"
+                  className="w-full rounded-xl border border-[#E3EAF2] bg-white px-3 py-2 text-xs text-[#29384C]"
+                />
+              </div>
+
+              {depositVerificationStatus === 'VERIFIED' ? (
+                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-[#FECACA] bg-white p-2.5 text-[11px] text-[#991B1B]">
+                  <input
+                    type="checkbox"
+                    checked={confirmOverrideVerified}
+                    onChange={(e) =>
+                      setConfirmOverrideVerified(e.target.checked)
+                    }
+                    className="mt-0.5 h-3.5 w-3.5 accent-[#DC2626]"
+                  />
+                  <span>
+                    Confirm updating an already verified deposit status.
+                  </span>
+                </label>
+              ) : null}
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleInformStudent()}
+                  className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#477BC4] px-4 py-2 text-xs font-semibold text-white hover:bg-[#3A68A9] disabled:opacity-50"
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>Save Deposit Not Required</span>
+                </button>
+
+                {!isAlreadyConfirmed ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleOpenConfirmSeat}
+                    className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>Confirm Seat</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : null}
 

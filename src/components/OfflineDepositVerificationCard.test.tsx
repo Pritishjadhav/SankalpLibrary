@@ -193,4 +193,59 @@ describe('OfflineDepositVerificationCard', () => {
       );
     });
   });
+
+  it('supports Deposit Not Required option setting ₹0 exemption and Confirm Seat', async () => {
+    apiFetchMock.mockResolvedValue({
+      success: true,
+      message: 'Seat confirmed!',
+    });
+
+    render(
+      <OfflineDepositVerificationCard
+        bookingId="bk-exempt"
+        bookingCode="SLB-2027-0011"
+        studentName="Neha Joshi"
+        admissionType="OLD_ADMISSION"
+        depositVerificationStatus="PENDING"
+        configuredDepositPaise={100000}
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Deposit Not Required/i }),
+    );
+    expect(
+      screen.getByText(/Required Refundable Deposit:/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Save Deposit Not Required/i }),
+    );
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/admin/ops/bookings/bk-exempt/verify-deposit',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"status":"EXEMPTED","amountPaise":0'),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm Seat$/i }));
+    const confirmButtons = screen.getAllByRole('button', {
+      name: /^Confirm Seat$/i,
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/admin/ops/bookings/bk-exempt/confirm-seat',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"amountPaise":0,"decision":"EXEMPTED"'),
+        }),
+      );
+    });
+  });
 });
