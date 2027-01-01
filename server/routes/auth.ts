@@ -27,7 +27,7 @@ export const authRouter = Router();
 
 const authRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
-  limit: 15,
+  limit: 60,
   message: {
     success: false,
     message: 'Too many authentication attempts. Please try again in a few minutes.',

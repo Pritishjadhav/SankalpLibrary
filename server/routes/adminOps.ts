@@ -3112,8 +3112,8 @@ adminOpsRouter.post(
         });
 
         const recNo = payment.receiptNumber || (await generateReceiptNumber(tx));
-        await tx.payment.update({
-          where: { id: paymentId },
+        const claimed = await tx.payment.updateMany({
+          where: { id: paymentId, status: { not: 'VERIFIED' } },
           data: {
             status: 'VERIFIED',
             receiptNumber: recNo,
@@ -3122,6 +3122,9 @@ adminOpsRouter.post(
             remarks,
           },
         });
+        if (claimed.count === 0) {
+          throw new Error('Payment is already verified.');
+        }
 
         const verifiedPayments = await tx.payment.findMany({
           where: { bookingId: payment.bookingId, status: 'VERIFIED' },
@@ -3373,9 +3376,19 @@ adminOpsRouter.post(
         .json({ success: false, message: 'Payment not found.' });
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: paymentId },
+    if (payment.status === 'VERIFIED' || payment.status === 'REJECTED') {
+      return res.status(409).json({
+        success: false,
+        message: `Payment is already ${payment.status.toLowerCase()}.`,
+      });
+    }
+
+    const rejected = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payment.updateMany({
+        where: {
+          id: paymentId,
+          status: { notIn: ['VERIFIED', 'REJECTED'] },
+        },
         data: {
           status: 'REJECTED',
           remarks: reason,
@@ -3383,6 +3396,9 @@ adminOpsRouter.post(
           verifiedAt: new Date(),
         },
       });
+      if (claimed.count === 0) {
+        return false;
+      }
       await tx.booking.update({
         where: { id: payment.bookingId },
         data: {
@@ -3406,7 +3422,15 @@ adminOpsRouter.post(
           metadata: { reason },
         },
       });
+      return true;
     });
+
+    if (!rejected) {
+      return res.status(409).json({
+        success: false,
+        message: 'This payment has already been processed by another administrator.',
+      });
+    }
 
     const snap = payment.booking.pricingSnapshot as Record<
       string,
