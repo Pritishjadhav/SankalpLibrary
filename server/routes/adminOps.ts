@@ -12,6 +12,7 @@ import {
   requireSameOrigin,
 } from '../middleware/auth';
 import {
+  ensureConfirmedSeatReservation,
   getHallSeatAvailability,
   lockAndVerifySeatAvailability,
   resolvePlanPricing,
@@ -188,6 +189,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       expiredMemberships,
       pendingBookingsList,
       confirmedBookings,
+      upcomingConfirmedReservations,
       cancelledBookings,
       allVerifiedPayments,
       pendingPaymentsList,
@@ -327,6 +329,23 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         select: {
           id: true,
           pricingSnapshot: true,
+        },
+      }),
+      prisma.seatReservation.findMany({
+        where: {
+          status: 'ACTIVE',
+          kind: 'CONFIRMED',
+          startDate: { gt: dayDate },
+          ...(hallId ? { hallId } : {}),
+          ...(timeSlotId ? { timeSlotId } : {}),
+          booking: {
+            bookingStatus: 'CONFIRMED',
+            student: { deletedAt: null },
+          },
+        },
+        select: {
+          hallId: true,
+          seatId: true,
         },
       }),
       prisma.booking.count({
@@ -655,6 +674,11 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       const hallTotal = hall.seats.length;
       const occupancyPct =
         hallTotal > 0 ? Math.round((hallConf / hallTotal) * 100) : 0;
+      const upcomingConfirmedCabins = new Set(
+        upcomingConfirmedReservations
+          .filter((r) => r.hallId === hall.id && !confirmedSeatIds.has(r.seatId))
+          .map((r) => r.seatId),
+      ).size;
 
       totalSeats += hallTotal;
       availableSeats += hallAvail;
@@ -670,6 +694,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         totalCabins: hallTotal,
         availableCabins: hallAvail,
         confirmedBookedCabins: hallConf,
+        upcomingConfirmedCabins,
         tempReservedCabins: hallTemp,
         blockedCabins: hallBlocked,
         boysActiveBookings: hallBoysIds.size,
@@ -3104,10 +3129,7 @@ adminOpsRouter.post(
               },
         });
 
-        await tx.seatReservation.updateMany({
-          where: { bookingId: booking.id, status: 'ACTIVE' },
-          data: { kind: 'CONFIRMED', expiresAt: null },
-        });
+        await ensureConfirmedSeatReservation(tx, booking);
 
         const existingMembership = await tx.membership.findUnique({
           where: { bookingId: booking.id },
@@ -3361,10 +3383,7 @@ adminOpsRouter.post(
           },
         });
 
-        await tx.seatReservation.updateMany({
-          where: { bookingId: payment.bookingId, status: 'ACTIVE' },
-          data: { kind: 'CONFIRMED', expiresAt: null },
-        });
+        await ensureConfirmedSeatReservation(tx, payment.booking);
 
         const snap = payment.booking.pricingSnapshot as Record<
           string,

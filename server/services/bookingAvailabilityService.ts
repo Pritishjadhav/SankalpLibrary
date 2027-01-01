@@ -549,3 +549,56 @@ export async function getHallSeatAvailability(params: {
     upcomingConfirmedBookings,
   };
 }
+
+/**
+ * Guarantees that confirming a booking or approving an eligible payment
+ * leaves an `ACTIVE` `CONFIRMED` `SeatReservation` row even if a prior
+ * checkout hold had expired before admin approval.
+ */
+export async function ensureConfirmedSeatReservation(
+  tx: Prisma.TransactionClient,
+  booking: {
+    id: string;
+    hallId: string;
+    seatId: string;
+    timeSlotId: string;
+    startDate: Date;
+    endDate: Date;
+  },
+): Promise<void> {
+  const updatedActive = await tx.seatReservation.updateMany({
+    where: { bookingId: booking.id, status: 'ACTIVE' },
+    data: { kind: 'CONFIRMED', expiresAt: null, releasedAt: null },
+  });
+  if (updatedActive.count > 0) return;
+
+  const existing = await tx.seatReservation.findUnique({
+    where: { bookingId: booking.id },
+  });
+  if (existing) {
+    await tx.seatReservation.update({
+      where: { id: existing.id },
+      data: {
+        status: 'ACTIVE',
+        kind: 'CONFIRMED',
+        expiresAt: null,
+        releasedAt: null,
+      },
+    });
+    return;
+  }
+
+  await tx.seatReservation.create({
+    data: {
+      bookingId: booking.id,
+      hallId: booking.hallId,
+      seatId: booking.seatId,
+      timeSlotId: booking.timeSlotId,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      kind: 'CONFIRMED',
+      status: 'ACTIVE',
+      expiresAt: null,
+    },
+  });
+}

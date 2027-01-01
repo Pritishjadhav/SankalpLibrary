@@ -79,6 +79,7 @@ interface HallOccupancyItem {
   totalCabins: number;
   availableCabins: number;
   confirmedBookedCabins: number;
+  upcomingConfirmedCabins?: number;
   tempReservedCabins: number;
   blockedCabins: number;
   boysActiveBookings: number;
@@ -817,6 +818,16 @@ export default function AdminDashboardPage() {
                               {hall.tempReservedCabins}
                             </dd>
                           </div>
+                          {(hall.upcomingConfirmedCabins ?? 0) > 0 ? (
+                            <div className="col-span-2 flex justify-between border-b border-[#F1F5F9] pb-1">
+                              <dt className="text-[#64748B]">
+                                Upcoming Confirmed
+                              </dt>
+                              <dd className="tabular-nums-jakarta font-bold text-[#3730A3]">
+                                {hall.upcomingConfirmedCabins}
+                              </dd>
+                            </div>
+                          ) : null}
                           {isCombined ? (
                             <>
                               <div className="flex justify-between pt-0.5">
