@@ -12,6 +12,7 @@ import {
   requireSameOrigin,
 } from '../middleware/auth';
 import {
+  getHallSeatAvailability,
   lockAndVerifySeatAvailability,
   resolvePlanPricing,
 } from '../services/bookingAvailabilityService';
@@ -1298,192 +1299,54 @@ adminOpsRouter.get('/halls/:id/photo', async (req: Request, res: Response) => {
 });
 
 /**
- * GET /api/admin/ops/halls/:id/seats?date=&timeSlotId=
+ * GET /api/admin/ops/halls/:id/seats?date=&startDate=&endDate=&includeUpcoming=&timeSlotId=
  */
 adminOpsRouter.get('/halls/:id/seats', async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id);
+    const todayIso = getKolkataTodayIso();
     const dateIso =
       typeof req.query.date === 'string' && req.query.date
         ? req.query.date
-        : getKolkataTodayIso();
-    const targetDate = parseCalendarDate(dateIso);
+        : todayIso;
+    const startIso =
+      typeof req.query.startDate === 'string' && req.query.startDate
+        ? req.query.startDate
+        : dateIso;
+    const includeUpcoming = req.query.includeUpcoming === 'true';
+    const endIso =
+      typeof req.query.endDate === 'string' && req.query.endDate
+        ? req.query.endDate
+        : includeUpcoming
+          ? '2099-12-31'
+          : startIso;
+
+    const startDate = parseCalendarDate(startIso);
+    const endDate = parseCalendarDate(endIso);
     const timeSlotId =
       typeof req.query.timeSlotId === 'string' ? req.query.timeSlotId : '';
-    const now = new Date();
 
-    const hall = await prisma.hall.findUnique({
-      where: { id },
-      include: {
-        seatLayout: true,
-        seats: {
-          where: { isActive: true },
-          orderBy: [{ rowIndex: 'asc' }, { colIndex: 'asc' }, { seatNumber: 'asc' }],
-        },
-        hallTimeSlots: { include: { timeSlot: true } },
-      },
+    const availability = await getHallSeatAvailability({
+      hallId: id,
+      startDate,
+      endDate,
+      timeSlotId: timeSlotId || undefined,
+      includeOccupantDetails: true,
     });
-    if (!hall) {
+
+    if (!availability) {
       return res.status(404).json({ success: false, message: 'Hall not found.' });
     }
 
-    const selectedSlot = timeSlotId
-      ? await prisma.studyTimeSlot.findUnique({ where: { id: timeSlotId } })
-      : null;
-
-    const reservations = await prisma.seatReservation.findMany({
-      where: {
-        hallId: id,
-        status: 'ACTIVE',
-        startDate: { lte: targetDate },
-        endDate: { gte: targetDate },
-        booking: {
-          bookingStatus: {
-            in: [
-              'CONFIRMED',
-              'CHECKOUT_HOLD',
-              'PAYMENT_UNDER_REVIEW',
-              'ADDITIONAL_INFO_REQUIRED',
-            ],
-          },
-          student: { deletedAt: null },
-        },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-      include: {
-        timeSlot: {
-          select: { name: true, isFullDay: true, startTime: true, endTime: true },
-        },
-        booking: {
-          select: {
-            id: true,
-            bookingCode: true,
-            bookingStatus: true,
-            paymentStatus: true,
-            startDate: true,
-            endDate: true,
-            baseFeePaise: true,
-            depositPaise: true,
-            totalPayablePaise: true,
-            paidPaise: true,
-            plan: { select: { name: true } },
-            payments: {
-              orderBy: { createdAt: 'desc' },
-              take: 1,
-              select: {
-                id: true,
-                _count: { select: { proofs: true } },
-              },
-            },
-            student: {
-              select: {
-                fullName: true,
-                studentRegId: true,
-                documents: {
-                  where: { kind: 'PHOTO' },
-                  select: { storageKey: true, mimeType: true },
-                  take: 1,
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    const seatMap = new Map<
-      string,
-      {
-        status: 'AVAILABLE' | 'CONFIRMED' | 'TEMP_RESERVED' | 'MAINTENANCE';
-        occupant?: {
-          bookingId: string;
-          bookingCode: string;
-          bookingStatus: string;
-          paymentStatus: string;
-          studentName: string;
-          studentRegId: string | null;
-          photoUrl: string | null;
-          slotName: string;
-          planName: string;
-          startDate: string;
-          endDate: string;
-          baseFeePaise: number;
-          depositPaise: number;
-          totalPayablePaise: number;
-          paidPaise: number;
-          latestPaymentId: string | null;
-          hasPaymentProof: boolean;
-        };
-      }
-    >();
-
-    for (const r of reservations) {
-      if (
-        selectedSlot &&
-        hall.allowSharedSlotBooking &&
-        !selectedSlot.isFullDay &&
-        !doTimeSlotsOverlap(selectedSlot, r.timeSlot)
-      ) {
-        continue;
-      }
-      const existing = seatMap.get(r.seatId);
-      const nextStatus =
-        r.kind === 'CONFIRMED' ? 'CONFIRMED' : 'TEMP_RESERVED';
-      if ((!existing || nextStatus === 'CONFIRMED') && r.booking) {
-        const photoDoc = r.booking.student.documents[0];
-        const photoUrl = photoDoc
-          ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
-          : null;
-        seatMap.set(r.seatId, {
-          status: nextStatus,
-          occupant: {
-            bookingId: r.booking.id,
-            bookingCode: r.booking.bookingCode,
-            bookingStatus: r.booking.bookingStatus,
-            paymentStatus: r.booking.paymentStatus,
-            studentName: r.booking.student.fullName,
-            studentRegId: r.booking.student.studentRegId,
-            photoUrl,
-            slotName: r.timeSlot.name,
-            planName: r.booking.plan.name,
-            startDate: r.booking.startDate.toISOString().slice(0, 10),
-            endDate: r.booking.endDate.toISOString().slice(0, 10),
-            baseFeePaise: r.booking.baseFeePaise,
-            depositPaise: r.booking.depositPaise,
-            totalPayablePaise: r.booking.totalPayablePaise,
-            paidPaise: r.booking.paidPaise,
-            latestPaymentId: r.booking.payments[0]?.id ?? null,
-            hasPaymentProof:
-              (r.booking.payments[0]?._count.proofs ?? 0) > 0,
-          },
-        });
-      }
-    }
-
-    const seats = hall.seats.map((s) => {
-      if (s.status === 'MAINTENANCE' || hall.isUnderMaintenance) {
-        return { ...s, availabilityStatus: 'MAINTENANCE' as const, occupant: null };
-      }
-      const match = seatMap.get(s.id);
-      return {
-        ...s,
-        availabilityStatus: match ? match.status : ('AVAILABLE' as const),
-        occupant: match?.occupant ?? null,
-      };
-    });
-
-    const stats = {
-      totalSeats: seats.length,
-      availableSeats: seats.filter((s) => s.availabilityStatus === 'AVAILABLE').length,
-      confirmedSeats: seats.filter((s) => s.availabilityStatus === 'CONFIRMED').length,
-      tempReservedSeats: seats.filter((s) => s.availabilityStatus === 'TEMP_RESERVED').length,
-      maintenanceSeats: seats.filter((s) => s.availabilityStatus === 'MAINTENANCE').length,
-    };
+    const { hall, seats, stats, upcomingConfirmedBookings } = availability;
 
     return res.json({
       success: true,
       date: dateIso,
+      startDate: startIso,
+      endDate: includeUpcoming ? 'ALL_UPCOMING' : endIso,
       stats,
+      upcomingConfirmedBookings,
       hall: {
         id: hall.id,
         code: hall.code,

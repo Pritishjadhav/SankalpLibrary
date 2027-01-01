@@ -89,6 +89,20 @@ interface SeatNode {
   } | null;
 }
 
+interface UpcomingConfirmedItem {
+  bookingId: string;
+  bookingCode: string;
+  seatId: string;
+  seatNumber: string;
+  studentName: string;
+  studentRegId: string | null;
+  slotName: string;
+  startDate: string;
+  endDate: string;
+  paymentStatus: string;
+  depositVerificationStatus: string;
+}
+
 interface TimeSlotItem {
   id: string;
   name: string;
@@ -113,6 +127,15 @@ export default function AdminHallsPage() {
     aisleAfterCols: number[];
     entranceLabel: string;
   } | null>(null);
+  const [upcomingConfirmed, setUpcomingConfirmed] = useState<
+    UpcomingConfirmedItem[]
+  >([]);
+  const [viewDate, setViewDate] = useState<string>(() =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(
+      new Date(),
+    ),
+  );
+  const [includeUpcoming, setIncludeUpcoming] = useState(false);
   const [loadingSeats, setLoadingSeats] = useState(false);
 
   // Selected seat modal
@@ -182,35 +205,47 @@ export default function AdminHallsPage() {
     void loadData();
   }, [loadData]);
 
-  const loadSeats = useCallback(async (hallId: string) => {
-    if (!hallId) return;
-    const reqId = ++seatsRequestIdRef.current;
-    setLoadingSeats(true);
-    try {
-      const res = await apiFetch<{
-        success: boolean;
-        hall: {
-          layout: {
-            rows: number;
-            columns: number;
-            aisleAfterCols: number[];
-            entranceLabel: string;
-          } | null;
-        };
-        seats: SeatNode[];
-      }>(`/api/admin/ops/halls/${hallId}/seats`, { cache: 'no-store' });
-      if (reqId !== seatsRequestIdRef.current) return;
-      setSeats(res.seats);
-      setLayout(res.hall.layout);
-    } catch (err) {
-      if (reqId !== seatsRequestIdRef.current) return;
-      setError(err instanceof Error ? err.message : 'Failed to load seat map.');
-    } finally {
-      if (reqId === seatsRequestIdRef.current) {
-        setLoadingSeats(false);
+  const loadSeats = useCallback(
+    async (hallId: string) => {
+      if (!hallId) return;
+      const reqId = ++seatsRequestIdRef.current;
+      setLoadingSeats(true);
+      try {
+        const params = new URLSearchParams();
+        if (viewDate) params.set('date', viewDate);
+        if (includeUpcoming) params.set('includeUpcoming', 'true');
+        const res = await apiFetch<{
+          success: boolean;
+          upcomingConfirmedBookings?: UpcomingConfirmedItem[];
+          hall: {
+            layout: {
+              rows: number;
+              columns: number;
+              aisleAfterCols: number[];
+              entranceLabel: string;
+            } | null;
+          };
+          seats: SeatNode[];
+        }>(`/api/admin/ops/halls/${hallId}/seats?${params.toString()}`, {
+          cache: 'no-store',
+        });
+        if (reqId !== seatsRequestIdRef.current) return;
+        setSeats(res.seats);
+        setLayout(res.hall.layout);
+        setUpcomingConfirmed(res.upcomingConfirmedBookings ?? []);
+      } catch (err) {
+        if (reqId !== seatsRequestIdRef.current) return;
+        setError(
+          err instanceof Error ? err.message : 'Failed to load seat map.',
+        );
+      } finally {
+        if (reqId === seatsRequestIdRef.current) {
+          setLoadingSeats(false);
+        }
       }
-    }
-  }, []);
+    },
+    [viewDate, includeUpcoming],
+  );
 
   useEffect(() => {
     if (selectedHallId) void loadSeats(selectedHallId);
@@ -518,21 +553,75 @@ export default function AdminHallsPage() {
                         <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 text-[#4B5563]">
                           Blocked: {seats.filter((s) => s.availabilityStatus === 'MAINTENANCE').length}
                         </span>
+                        {upcomingConfirmed.length > 0 ? (
+                          <span className="rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[#3730A3]">
+                            Upcoming Confirmed: {upcomingConfirmed.length}
+                          </span>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void loadSeats(selectedHall.id)}
-                    disabled={loadingSeats}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF] disabled:opacity-60"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${loadingSeats ? 'animate-spin' : ''}`}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="date"
+                      aria-label="Seat layout view date"
+                      value={viewDate}
+                      onChange={(e) => {
+                        setIncludeUpcoming(false);
+                        setViewDate(e.target.value);
+                      }}
+                      className="rounded-xl border border-[#E3EAF2] bg-white px-2.5 py-1.5 text-xs font-medium text-[#29384C]"
                     />
-                    Refresh
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setIncludeUpcoming((prev) => !prev)}
+                      className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        includeUpcoming
+                          ? 'border-[#477BC4] bg-[#477BC4] text-white'
+                          : 'border-[#E3EAF2] bg-white text-[#29384C] hover:bg-[#F4F8FF]'
+                      }`}
+                    >
+                      {includeUpcoming
+                        ? 'Showing Active + Upcoming'
+                        : 'Include Upcoming'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadSeats(selectedHall.id)}
+                      disabled={loadingSeats}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF] disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${loadingSeats ? 'animate-spin' : ''}`}
+                      />
+                      Refresh
+                    </button>
+                  </div>
                 </div>
+
+                {upcomingConfirmed.length > 0 && !includeUpcoming ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/70 px-3.5 py-2.5 text-xs text-[#312E81]">
+                    <div>
+                      <span className="font-bold">
+                        {upcomingConfirmed.length} Upcoming Confirmed{' '}
+                        {upcomingConfirmed.length === 1 ? 'Seat' : 'Seats'}:
+                      </span>{' '}
+                      {upcomingConfirmed
+                        .map(
+                          (u) =>
+                            `${u.seatNumber} (${u.studentName}, starts ${u.startDate})`,
+                        )
+                        .join(' • ')}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIncludeUpcoming(true)}
+                      className="cursor-pointer rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3730A3] shadow-2xs hover:bg-[#E0E7FF]"
+                    >
+                      View All Confirmed on Map
+                    </button>
+                  </div>
+                ) : null}
 
                 <div className="mt-4">
                   <HallFloorPlan
