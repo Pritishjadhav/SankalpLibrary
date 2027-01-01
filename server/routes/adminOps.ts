@@ -651,6 +651,9 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       totalSeats > 0
         ? Math.round((confirmedOccupiedSeats / totalSeats) * 100)
         : 0;
+    const upcomingSeats = new Set(
+      upcomingConfirmedReservations.map((r) => r.seatId),
+    ).size;
 
     const completedRenewals = confirmedBookings.filter((b) => {
       const snap = b.pricingSnapshot as Record<string, unknown> | null;
@@ -702,6 +705,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         totalSeats,
         availableSeats,
         confirmedOccupiedSeats,
+        upcomingSeats,
         tempReservedSeats,
         maintenanceSeats,
         overallOccupancyPct,

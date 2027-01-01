@@ -360,6 +360,16 @@ export default function AdminDashboardDetailPage() {
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Action</th>
                     </tr>
+                  ) : metric === 'upcoming-seats' || metric === 'upcoming-confirmed-cabins' ? (
+                    <tr>
+                      <th className="px-4 py-3">Student</th>
+                      <th className="px-4 py-3">Hall &amp; Cabin</th>
+                      <th className="px-4 py-3">Plan &amp; Period</th>
+                      <th className="px-4 py-3">Starts In</th>
+                      <th className="px-4 py-3">Payment / Deposit</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Action</th>
+                    </tr>
                   ) : data.category === 'cabins' || data.category === 'bookings' ? (
                     <tr>
                       <th className="px-4 py-3">Hall &amp; Cabin</th>
@@ -469,6 +479,88 @@ export default function AdminDashboardDetailPage() {
                             >
                               View Profile
                             </Link>
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    if (
+                      metric === 'upcoming-seats' ||
+                      metric === 'upcoming-confirmed-cabins'
+                    ) {
+                      const bookingId =
+                        typeof row.bookingId === 'string'
+                          ? row.bookingId
+                          : null;
+                      return (
+                        <tr key={id} className="hover:bg-[#F4F8FF]/45">
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              <UserAvatar
+                                src={
+                                  typeof row.photoUrl === 'string'
+                                    ? row.photoUrl
+                                    : null
+                                }
+                                name={String(row.studentName)}
+                                sizeClass="h-8 w-8 text-[11px]"
+                              />
+                              <div>
+                                <p className="font-bold text-[#29384C]">
+                                  {String(row.studentName)}
+                                </p>
+                                <p className="text-[11px] font-semibold text-[#477BC4]">
+                                  {String(row.studentRegId)}
+                                </p>
+                                <p className="text-[10px] text-[#64748B]">
+                                  {String(row.mobileNumber ?? '—')}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-[#29384C]">
+                              Cabin {String(row.cabinNumber)}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {String(row.hallName)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-[#29384C]">
+                              {String(row.planName ?? '—')}
+                            </p>
+                            <p className="text-[11px] text-[#64748B]">
+                              {String(row.startDate)} → {String(row.endDate)}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#7E22CE]">
+                            {row.daysUntilStart != null
+                              ? `${String(row.daysUntilStart)} ${Number(row.daysUntilStart) === 1 ? 'day' : 'days'}`
+                              : '—'}
+                          </td>
+                          <td className="px-4 py-3 space-y-1">
+                            <div>
+                              <StatusPill value={String(row.paymentStatus)} />
+                            </div>
+                            <div className="text-[10px] text-[#64748B]">
+                              Deposit: {String(row.depositStatus)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="inline-flex rounded-full bg-[#F3E8FF] px-2 py-0.5 text-[10px] font-bold text-[#7E22CE]">
+                              Upcoming
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {bookingId ? (
+                              <Link
+                                to={`/admin/bookings/${bookingId}`}
+                                className="inline-flex rounded-lg bg-[#F4F8FF] px-2.5 py-1.5 font-semibold text-[#477BC4] hover:bg-[#477BC4] hover:text-white"
+                              >
+                                View Details
+                              </Link>
+                            ) : null}
                           </td>
                         </tr>
                       );

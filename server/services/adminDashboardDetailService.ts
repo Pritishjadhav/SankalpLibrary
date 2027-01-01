@@ -189,6 +189,11 @@ const METRIC_META: Record<
     subtitle: 'Confirmed future cabin reservations starting after today',
     category: 'cabins',
   },
+  'upcoming-seats': {
+    title: 'Upcoming Seats',
+    subtitle: 'Confirmed future seat allocations whose membership starts after today (IST)',
+    category: 'cabins',
+  },
   'pending-bookings': {
     title: 'Pending Booking Requests',
     subtitle: 'Bookings awaiting payment submission, verification, or info',
@@ -522,13 +527,15 @@ export async function getAdminDashboardDetail(
           status: 'ACTIVE',
           ...(query.hallId ? { hallId: query.hallId } : {}),
           ...(query.timeSlotId ? { timeSlotId: query.timeSlotId } : {}),
-          ...(query.metric === 'upcoming-confirmed-cabins'
+          ...(query.metric === 'upcoming-confirmed-cabins' ||
+          query.metric === 'upcoming-seats'
             ? { startDate: { gt: dayDate }, kind: 'CONFIRMED' }
             : { startDate: { lte: dayDate }, endDate: { gte: dayDate } }),
           booking: {
             bookingStatus: {
               in:
-                query.metric === 'upcoming-confirmed-cabins'
+                query.metric === 'upcoming-confirmed-cabins' ||
+                query.metric === 'upcoming-seats'
                   ? ['CONFIRMED']
                   : [
                       'CONFIRMED',
@@ -552,8 +559,19 @@ export async function getAdminDashboardDetail(
               depositVerificationStatus: true,
               startDate: true,
               endDate: true,
+              plan: { select: { name: true } },
               student: {
-                select: { id: true, fullName: true, studentRegId: true },
+                select: {
+                  id: true,
+                  fullName: true,
+                  studentRegId: true,
+                  studentProfile: { select: { mobileNumber: true } },
+                  documents: {
+                    where: { kind: 'PHOTO' },
+                    select: { storageKey: true, mimeType: true },
+                    take: 1,
+                  },
+                },
               },
             },
           },
@@ -594,11 +612,29 @@ export async function getAdminDashboardDetail(
         if (query.metric === 'blocked-cabins' && cabinStatus !== 'BLOCKED')
           continue;
         if (
-          query.metric === 'upcoming-confirmed-cabins' &&
+          (query.metric === 'upcoming-confirmed-cabins' ||
+            query.metric === 'upcoming-seats') &&
           (!resv || resv.kind !== 'CONFIRMED')
         ) {
           continue;
         }
+
+        const photoDoc = resv?.booking?.student.documents?.[0];
+        const photoUrl = photoDoc
+          ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
+          : null;
+        const startDateIso =
+          resv?.booking?.startDate.toISOString().slice(0, 10) ?? '—';
+        const daysUntilStart =
+          resv?.booking?.startDate
+            ? Math.max(
+                1,
+                Math.ceil(
+                  (resv.booking.startDate.getTime() - dayDate.getTime()) /
+                    (24 * 60 * 60 * 1000),
+                ),
+              )
+            : null;
 
         const row = {
           id: seat.id,
@@ -607,18 +643,28 @@ export async function getAdminDashboardDetail(
           hallCode: hall.code,
           cabinNumber: seat.seatNumber,
           cabinStatus:
-            query.metric === 'upcoming-confirmed-cabins'
-              ? 'UPCOMING_CONFIRMED'
+            query.metric === 'upcoming-confirmed-cabins' ||
+            query.metric === 'upcoming-seats'
+              ? 'Upcoming'
               : cabinStatus,
           bookingId: resv?.booking?.id ?? null,
           bookingCode: resv?.booking?.bookingCode ?? '—',
           studentId: resv?.booking?.student.id ?? null,
+          photoUrl,
           studentName: resv?.booking?.student.fullName ?? '—',
           studentRegId: resv?.booking?.student.studentRegId ?? '—',
+          mobileNumber:
+            resv?.booking?.student.studentProfile?.mobileNumber ?? '—',
           timeSlot: resv?.timeSlot.name ?? '—',
-          startDate: resv?.booking?.startDate.toISOString().slice(0, 10) ?? '—',
+          planName: resv?.booking?.plan?.name ?? '—',
+          startDate: startDateIso,
           endDate: resv?.booking?.endDate.toISOString().slice(0, 10) ?? '—',
-          bookingStatus: resv?.booking?.bookingStatus ?? '—',
+          daysUntilStart,
+          bookingStatus:
+            query.metric === 'upcoming-confirmed-cabins' ||
+            query.metric === 'upcoming-seats'
+              ? 'Upcoming'
+              : (resv?.booking?.bookingStatus ?? '—'),
           paymentStatus: resv?.booking?.paymentStatus ?? '—',
           depositStatus: resv?.booking?.depositVerificationStatus ?? '—',
           expiresAt: resv?.expiresAt ? resv.expiresAt.toISOString() : null,

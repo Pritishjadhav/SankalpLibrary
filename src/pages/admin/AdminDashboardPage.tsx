@@ -12,6 +12,7 @@ import {
   Building2,
   Calendar,
   CalendarCheck,
+  CalendarClock,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -112,6 +113,7 @@ interface OpsStatsResponse {
     totalSeats: number;
     availableSeats: number;
     confirmedOccupiedSeats: number;
+    upcomingSeats?: number;
     tempReservedSeats: number;
     maintenanceSeats: number;
     overallOccupancyPct: number;
@@ -621,6 +623,13 @@ export default function AdminDashboardPage() {
                     tone: 'bg-[#FEE2E2] text-[#DC2626]',
                   },
                   {
+                    label: 'Upcoming Seats',
+                    value: s.upcomingSeats ?? s.upcomingMemberships ?? 0,
+                    to: '/admin/dashboard/details/upcoming-seats',
+                    icon: CalendarClock,
+                    tone: 'bg-[#F3E8FF] text-[#7E22CE]',
+                  },
+                  {
                     label: 'Available Cabins',
                     value: s.availableSeats,
                     to: '/admin/dashboard/details/available-cabins',
@@ -683,7 +692,7 @@ export default function AdminDashboardPage() {
                         <Icon className="h-4 w-4" aria-hidden="true" />
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-[11px] font-medium text-[#64748B] group-hover:text-[#477BC4]">
+                        <p className="text-[11px] leading-tight font-medium text-[#64748B] group-hover:text-[#477BC4]">
                           {card.label}
                         </p>
                         <p className="tabular-nums-jakarta mt-0.5 text-lg font-bold text-[#29384C]">
