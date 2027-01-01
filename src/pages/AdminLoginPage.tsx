@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
@@ -15,7 +16,7 @@ import { AmbientBackground } from '../components/AmbientBackground';
 import { BrandLogo } from '../components/BrandLogo';
 import { type AuthSessionUser, useAuth } from '../context/AuthContext';
 import { loginSchema } from '../schemas/authSchema';
-import { apiFetch } from '../services/apiClient';
+import { type ApiError, apiFetch } from '../services/apiClient';
 import { cn } from '../utils/cn';
 
 type LoginValues = z.input<typeof loginSchema>;
@@ -25,6 +26,7 @@ export default function AdminLoginPage() {
   const { user, loading: authLoading, verifySessionAfterLogin } = useAuth();
   const [showPassword, setShowPassword] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [isRetryableError, setIsRetryableError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -54,6 +56,7 @@ export default function AdminLoginPage() {
     if (submitting) return;
     setSubmitting(true);
     setServerError('');
+    setIsRetryableError(false);
 
     try {
       const loginRes = await apiFetch<{
@@ -72,6 +75,8 @@ export default function AdminLoginPage() {
         { replace: true },
       );
     } catch (err) {
+      const status = (err as ApiError | undefined)?.status;
+      setIsRetryableError(status === 0 || (typeof status === 'number' && status >= 500));
       setServerError(
         err instanceof Error
           ? err.message
@@ -208,10 +213,23 @@ export default function AdminLoginPage() {
             {serverError ? (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
+                className="flex flex-col gap-2 rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
               >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{serverError}</span>
+                <div className="flex items-start gap-2.5">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{serverError}</span>
+                </div>
+                {isRetryableError ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmit(onSubmit)()}
+                    disabled={submitting}
+                    className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#991B1B] hover:bg-[#FEE2E2] disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                    <span>Retry Sign In</span>
+                  </button>
+                ) : null}
               </div>
             ) : null}
 

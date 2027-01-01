@@ -112,4 +112,48 @@ describe('AdminLoginPage login & redirection reliability', () => {
     ).toBeInTheDocument();
     expect(navigateMock).not.toHaveBeenCalled();
   });
+
+  it('shows a Retry Sign In button on temporary network/5xx failure and retries cleanly', async () => {
+    const adminUser = {
+      id: 'admin-1',
+      fullName: 'Mayur Ghumatkar',
+      email: 'sankalpabhyasika25@gmail.com',
+      role: 'ADMIN' as const,
+      mustChangePassword: false,
+    };
+    const netErr = Object.assign(
+      new Error('Unable to reach authentication service. Please try again.'),
+      { status: 502 },
+    );
+    apiFetchMock
+      .mockRejectedValueOnce(netErr)
+      .mockResolvedValueOnce({ success: true, user: adminUser });
+    verifySessionAfterLoginMock.mockResolvedValueOnce(adminUser);
+
+    render(
+      <MemoryRouter>
+        <AdminLoginPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Admin Email Address'), {
+      target: { value: 'sankalpabhyasika25@gmail.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'StrongAdminPass#2027' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Sign In$/i }));
+
+    const retryBtn = await screen.findByRole('button', {
+      name: /Retry Sign In/i,
+    });
+    expect(retryBtn).toBeInTheDocument();
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(navigateMock).toHaveBeenCalledWith('/admin/dashboard', {
+        replace: true,
+      });
+    });
+  });
 });

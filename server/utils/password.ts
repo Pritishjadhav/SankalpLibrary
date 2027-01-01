@@ -49,14 +49,40 @@ function verifyArgon2idPhc(storedHash: string, password: string): boolean {
   return crypto.timingSafeEqual(actual, expected);
 }
 
-async function hashPbkdf2(password: string): Promise<string> {
-  const salt = crypto.randomBytes(16);
+async function derivePbkdf2Sha256(
+  password: string,
+  salt: Uint8Array,
+  iterations: number,
+  keyLengthBytes: number,
+): Promise<Uint8Array> {
+  if (globalThis.crypto?.subtle) {
+    const keyMaterial = await globalThis.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(password),
+      'PBKDF2',
+      false,
+      ['deriveBits'],
+    );
+    const saltBuffer = new Uint8Array(salt).buffer;
+    const bits = await globalThis.crypto.subtle.deriveBits(
+      {
+        name: 'PBKDF2',
+        salt: saltBuffer,
+        iterations,
+        hash: 'SHA-256',
+      },
+      keyMaterial,
+      keyLengthBytes * 8,
+    );
+    return new Uint8Array(bits);
+  }
+
   const derived = await new Promise<Buffer>((resolve, reject) => {
     crypto.pbkdf2(
       password,
       salt,
-      PBKDF2_ITERATIONS,
-      32,
+      iterations,
+      keyLengthBytes,
       'sha256',
       (err, key) => {
         if (err) reject(err);
@@ -64,6 +90,22 @@ async function hashPbkdf2(password: string): Promise<string> {
       },
     );
   });
+  return new Uint8Array(derived);
+}
+
+async function hashPbkdf2(password: string): Promise<string> {
+  const salt = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) {
+    globalThis.crypto.getRandomValues(salt);
+  } else {
+    salt.set(crypto.randomBytes(16));
+  }
+  const derived = await derivePbkdf2Sha256(
+    password,
+    salt,
+    PBKDF2_ITERATIONS,
+    32,
+  );
   return `${PBKDF2_PREFIX}${PBKDF2_ITERATIONS}$${encodeBase64NoPad(salt)}$${encodeBase64NoPad(derived)}`;
 }
 
@@ -78,19 +120,12 @@ async function verifyPbkdf2(
   const salt = decodeBase64(parts[1]);
   const expected = decodeBase64(parts[2]);
 
-  const actual = await new Promise<Buffer>((resolve, reject) => {
-    crypto.pbkdf2(
-      password,
-      salt,
-      iterations,
-      expected.length,
-      'sha256',
-      (err, key) => {
-        if (err) reject(err);
-        else resolve(key);
-      },
-    );
-  });
+  const actual = await derivePbkdf2Sha256(
+    password,
+    salt,
+    iterations,
+    expected.length,
+  );
   if (actual.length !== expected.length) return false;
   return crypto.timingSafeEqual(actual, expected);
 }
