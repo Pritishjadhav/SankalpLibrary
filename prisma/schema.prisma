@@ -570,6 +570,9 @@ model Payment {
   verifiedBy     User?         @relation("VerifiedByAdmin", fields: [verifiedById], references: [id], onDelete: SetNull)
   verifiedAt     DateTime?
   remarks        String?
+  deletedAt      DateTime?
+  deletedById    String?
+  deletionReason String?
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
@@ -577,6 +580,7 @@ model Payment {
 
   @@index([bookingId, status])
   @@index([userId, createdAt])
+  @@index([deletedAt])
 }
 
 model PaymentProof {

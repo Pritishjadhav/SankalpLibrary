@@ -1732,7 +1732,7 @@ bookingRouter.get('/my-payments', async (req, res) => {
     const userId = req.authUser!.id;
     const [payments, refunds] = await Promise.all([
       prisma.payment.findMany({
-        where: { userId },
+        where: { userId, deletedAt: null },
         orderBy: { createdAt: 'desc' },
         include: {
           booking: {
@@ -2074,6 +2074,7 @@ bookingRouter.get('/payments/:paymentId/receipt/pdf', async (req, res) => {
       where: {
         id: req.params.paymentId,
         userId: req.authUser!.id,
+        deletedAt: null,
       },
     });
     if (!payment) {

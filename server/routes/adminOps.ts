@@ -337,7 +337,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
         },
       }),
       prisma.payment.findMany({
-        where: { status: 'VERIFIED' },
+        where: { status: 'VERIFIED', deletedAt: null },
         select: {
           id: true,
           method: true,
@@ -353,6 +353,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       }),
       prisma.payment.findMany({
         where: {
+          deletedAt: null,
           status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION'] },
           user: { deletedAt: null },
         },
@@ -698,7 +699,7 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
     );
 
     const rejectedPaymentsCount = await prisma.payment.count({
-      where: { status: 'REJECTED' },
+      where: { status: 'REJECTED', deletedAt: null },
     });
 
     return res.json({
@@ -2504,6 +2505,7 @@ adminOpsRouter.post('/bookings/offline', async (req: Request, res: Response) => 
 adminOpsRouter.get('/payment-approvals/count', async (_req: Request, res: Response) => {
   const pendingCount = await prisma.payment.count({
     where: {
+      deletedAt: null,
       status: { in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'] },
     },
   });
@@ -2528,18 +2530,19 @@ adminOpsRouter.get('/payment-approvals', async (req: Request, res: Response) => 
       cashRequests,
       upiRequests,
     ] = await Promise.all([
-      prisma.payment.count(),
+      prisma.payment.count({ where: { deletedAt: null } }),
       prisma.payment.count({
         where: {
+          deletedAt: null,
           status: {
             in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'],
           },
         },
       }),
-      prisma.payment.count({ where: { status: 'VERIFIED' } }),
-      prisma.payment.count({ where: { status: 'REJECTED' } }),
-      prisma.payment.count({ where: { method: 'CASH' } }),
-      prisma.payment.count({ where: { method: 'UPI_QR' } }),
+      prisma.payment.count({ where: { deletedAt: null, status: 'VERIFIED' } }),
+      prisma.payment.count({ where: { deletedAt: null, status: 'REJECTED' } }),
+      prisma.payment.count({ where: { deletedAt: null, method: 'CASH' } }),
+      prisma.payment.count({ where: { deletedAt: null, method: 'UPI_QR' } }),
     ]);
 
     const statusFilter =
@@ -2553,6 +2556,7 @@ adminOpsRouter.get('/payment-approvals', async (req: Request, res: Response) => 
 
     const payments = await prisma.payment.findMany({
       where: {
+        deletedAt: null,
         ...(statusFilter ? { status: statusFilter as never } : {}),
         ...(method ? { method: method as never } : {}),
         ...(hallId ? { booking: { hallId } } : {}),
@@ -2604,6 +2608,7 @@ adminOpsRouter.get('/payment-approvals', async (req: Request, res: Response) => 
             hall: { select: { id: true, name: true, code: true } },
             seat: { select: { id: true, seatNumber: true } },
             plan: { select: { name: true } },
+            membership: { select: { id: true, status: true, endDate: true } },
           },
         },
         proofs: { select: { id: true, originalName: true, mimeType: true } },
@@ -2755,7 +2760,10 @@ adminOpsRouter.get('/renewals', async (_req: Request, res: Response) => {
 adminOpsRouter.get('/payments', async (req: Request, res: Response) => {
   const status = typeof req.query.status === 'string' ? req.query.status : '';
   const payments = await prisma.payment.findMany({
-    where: status ? { status: status as never } : undefined,
+    where: {
+      deletedAt: null,
+      ...(status ? { status: status as never } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: 150,
     include: {
@@ -2779,6 +2787,7 @@ adminOpsRouter.get('/payments', async (req: Request, res: Response) => {
 adminOpsRouter.get('/payments/pending', async (_req: Request, res: Response) => {
   const payments = await prisma.payment.findMany({
     where: {
+      deletedAt: null,
       status: {
         in: ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'],
       },
@@ -3457,6 +3466,151 @@ adminOpsRouter.post(
   },
 );
 
+adminOpsRouter.delete(
+  '/payments/:paymentId',
+  async (req: Request, res: Response) => {
+    if (
+      !(await hasAdminPermission(req, 'verifyPayments')) &&
+      !(await hasAdminPermission(req, 'manageBookings'))
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Missing permission to delete payment records.',
+      });
+    }
+
+    const paymentId = String(req.params.paymentId || '').trim();
+    if (!paymentId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid payment ID.',
+      });
+    }
+
+    const reason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason.trim().slice(0, 500)
+        : '';
+    const confirmApproved = Boolean(req.body?.confirmApproved);
+
+    try {
+      const payment = await prisma.payment.findFirst({
+        where: { id: paymentId, deletedAt: null },
+        include: {
+          user: { select: { id: true, fullName: true, studentRegId: true } },
+          booking: {
+            select: {
+              id: true,
+              bookingCode: true,
+              bookingStatus: true,
+              membership: { select: { id: true, status: true } },
+            },
+          },
+        },
+      });
+
+      if (!payment) {
+        return res.status(404).json({
+          success: false,
+          message: 'Payment record not found or already deleted.',
+        });
+      }
+
+      if (payment.status === 'VERIFIED' && !confirmApproved) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Additional confirmation is required before voiding an approved payment record.',
+        });
+      }
+
+      const now = new Date();
+      const deleted = await prisma.$transaction(async (tx) => {
+        const claimed = await tx.payment.updateMany({
+          where: { id: paymentId, deletedAt: null },
+          data: {
+            deletedAt: now,
+            deletedById: req.authUser!.id,
+            deletionReason:
+              reason ||
+              (payment.status === 'VERIFIED'
+                ? 'Approved payment voided by Admin'
+                : 'Payment record deleted by Admin'),
+          },
+        });
+        if (claimed.count === 0) {
+          return false;
+        }
+
+        const remainingVerified = await tx.payment.findMany({
+          where: {
+            bookingId: payment.bookingId,
+            status: 'VERIFIED',
+            deletedAt: null,
+          },
+          select: { amountPaise: true },
+        });
+        const newPaidPaise = remainingVerified.reduce(
+          (sum, row) => sum + row.amountPaise,
+          0,
+        );
+
+        await tx.booking.update({
+          where: { id: payment.bookingId },
+          data: { paidPaise: newPaidPaise },
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: payment.userId,
+            action:
+              payment.status === 'VERIFIED'
+                ? 'ADMIN_VOID_APPROVED_PAYMENT'
+                : 'ADMIN_DELETE_PAYMENT',
+            resourceType: 'Payment',
+            resourceId: payment.id,
+            metadata: {
+              bookingId: payment.bookingId,
+              bookingCode: payment.booking.bookingCode,
+              amountPaise: payment.amountPaise,
+              method: payment.method,
+              previousStatus: payment.status,
+              deletionReason: reason || null,
+              deletedAt: now.toISOString(),
+              adminEmail: req.authUser!.email,
+            },
+            ipAddress: req.ip ?? null,
+          },
+        });
+
+        return true;
+      });
+
+      if (!deleted) {
+        return res.status(409).json({
+          success: false,
+          message: 'This payment record has already been deleted.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        message:
+          payment.status === 'VERIFIED'
+            ? 'Approved payment record voided and archived. Dashboard statistics updated.'
+            : 'Payment record deleted successfully.',
+      });
+    } catch (err) {
+      console.error('[AdminOps DeletePayment] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to delete payment record. Please try again.',
+      });
+    }
+  },
+);
+
 adminOpsRouter.post(
   '/payments/:paymentId/request-info',
   async (req: Request, res: Response) => {
@@ -3682,6 +3836,7 @@ adminOpsRouter.get('/reports', async (req: Request, res: Response) => {
       await Promise.all([
         prisma.payment.findMany({
           where: {
+            deletedAt: null,
             status: 'VERIFIED',
             ...(startFilter ? { createdAt: { gte: startFilter } } : {}),
           },
@@ -3810,6 +3965,7 @@ adminOpsRouter.get('/reports/export', async (req: Request, res: Response) => {
         'Date',
       ];
       const items = await prisma.payment.findMany({
+        where: { deletedAt: null },
         orderBy: { createdAt: 'desc' },
         include: {
           user: { select: { fullName: true, studentRegId: true } },
