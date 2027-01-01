@@ -153,6 +153,190 @@ export function computeCalendarBilling(
   };
 }
 
+export interface MonthChargeLine {
+  month: string; // YYYY-MM
+  label: string; // e.g. January 2027
+  type: 'PARTIAL' | 'FULL';
+  days: number;
+  amountPaise: number;
+}
+
+export interface CalendarMonthRangeInput {
+  startDateIso: string; // YYYY-MM-DD
+  endMonth: string; // YYYY-MM
+  monthlyFeePaise: number;
+  dailyRatePaise?: number;
+  depositPaise?: number;
+  discountPaise?: number;
+}
+
+export interface CalendarMonthRangeResult {
+  startDate: string; // YYYY-MM-DD
+  planStartDate: string; // YYYY-MM-DD
+  endMonth: string; // YYYY-MM
+  endDate: string; // YYYY-MM-DD (last day of endMonth)
+  totalDays: number;
+  extraDays: number; // partial month chargeable days
+  extraDayRatePaise: number;
+  extraChargesPaise: number; // partial month charges
+  fullMonths: number;
+  monthlyFeePaise: number;
+  baseFeePaise: number; // fullMonths * monthlyFeePaise
+  totalMembershipFeePaise: number; // extraChargesPaise + baseFeePaise
+  depositPaise: number;
+  discountPaise: number;
+  totalPayablePaise: number;
+  monthBreakdown: MonthChargeLine[];
+}
+
+export function getLastDayOfMonthIso(yearMonth: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(yearMonth);
+  if (!m) {
+    throw new Error('Invalid end month format. Expected YYYY-MM.');
+  }
+  const year = Number(m[1]);
+  const monthIdx = Number(m[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) {
+    throw new Error('Invalid month.');
+  }
+  const lastDt = new Date(Date.UTC(year, monthIdx + 1, 0, 0, 0, 0, 0));
+  return toIsoDate(lastDt);
+}
+
+/**
+ * Computes calendar-month membership billing from an exact `startDateIso` (YYYY-MM-DD)
+ * through the last calendar day of `endMonth` (YYYY-MM):
+ * - Starts on the 1st: every month from startMonth..endMonth is a full month at `monthlyFeePaise`.
+ * - Starts after the 1st: remaining days in startMonth (inclusive) × `dailyRatePaise`,
+ *   plus each subsequent complete month through endMonth at `monthlyFeePaise`.
+ */
+export function computeCalendarMonthRangeBilling(
+  input: CalendarMonthRangeInput,
+): CalendarMonthRangeResult {
+  const startDt = parseIsoUtc(input.startDateIso);
+  const startYear = startDt.getUTCFullYear();
+  const startMonthIdx = startDt.getUTCMonth();
+  const startDay = startDt.getUTCDate();
+  const startYm = `${startYear}-${String(startMonthIdx + 1).padStart(2, '0')}`;
+
+  const endMatch = /^(\d{4})-(\d{2})$/.exec(input.endMonth);
+  if (!endMatch) {
+    throw new Error('Invalid membership end month. Expected YYYY-MM.');
+  }
+  const endYear = Number(endMatch[1]);
+  const endMonthIdx = Number(endMatch[2]) - 1;
+  if (endMonthIdx < 0 || endMonthIdx > 11) {
+    throw new Error('Invalid membership end month.');
+  }
+
+  const monthDiff = (endYear - startYear) * 12 + (endMonthIdx - startMonthIdx);
+  if (monthDiff < 0) {
+    throw new Error(
+      'Membership End Month cannot be earlier than the Membership Start Date month.',
+    );
+  }
+
+  const endDateIso = getLastDayOfMonthIso(input.endMonth);
+  const endDt = parseIsoUtc(endDateIso);
+  const totalDays =
+    Math.round((endDt.getTime() - startDt.getTime()) / (24 * 60 * 60 * 1000)) +
+    1;
+
+  const monthlyFeePaise = Math.max(0, Math.round(input.monthlyFeePaise));
+  const dailyRatePaise = Math.max(
+    0,
+    Math.round(input.dailyRatePaise ?? EXTRA_DAY_RATE_PAISE),
+  );
+  const depositPaise = Math.max(0, Math.round(input.depositPaise ?? 0));
+  const discountPaise = Math.max(0, Math.round(input.discountPaise ?? 0));
+
+  const monthBreakdown: MonthChargeLine[] = [];
+  const fmtMonth = (y: number, mIdx: number) =>
+    new Intl.DateTimeFormat('en-IN', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(y, mIdx, 1)));
+
+  let extraDays = 0;
+  let extraChargesPaise = 0;
+  let fullMonths = 0;
+  let planStartDt = startDt;
+
+  if (startDay === 1) {
+    fullMonths = monthDiff + 1;
+    for (let i = 0; i < fullMonths; i += 1) {
+      const dt = new Date(Date.UTC(startYear, startMonthIdx + i, 1));
+      const y = dt.getUTCFullYear();
+      const mIdx = dt.getUTCMonth();
+      const daysInM = new Date(Date.UTC(y, mIdx + 1, 0)).getUTCDate();
+      monthBreakdown.push({
+        month: `${y}-${String(mIdx + 1).padStart(2, '0')}`,
+        label: fmtMonth(y, mIdx),
+        type: 'FULL',
+        days: daysInM,
+        amountPaise: monthlyFeePaise,
+      });
+    }
+  } else {
+    const daysInStartMonth = new Date(
+      Date.UTC(startYear, startMonthIdx + 1, 0),
+    ).getUTCDate();
+    extraDays = daysInStartMonth - startDay + 1;
+    extraChargesPaise = extraDays * dailyRatePaise;
+    planStartDt = new Date(Date.UTC(startYear, startMonthIdx + 1, 1));
+
+    monthBreakdown.push({
+      month: startYm,
+      label: fmtMonth(startYear, startMonthIdx),
+      type: 'PARTIAL',
+      days: extraDays,
+      amountPaise: extraChargesPaise,
+    });
+
+    fullMonths = monthDiff;
+    for (let i = 1; i <= fullMonths; i += 1) {
+      const dt = new Date(Date.UTC(startYear, startMonthIdx + i, 1));
+      const y = dt.getUTCFullYear();
+      const mIdx = dt.getUTCMonth();
+      const daysInM = new Date(Date.UTC(y, mIdx + 1, 0)).getUTCDate();
+      monthBreakdown.push({
+        month: `${y}-${String(mIdx + 1).padStart(2, '0')}`,
+        label: fmtMonth(y, mIdx),
+        type: 'FULL',
+        days: daysInM,
+        amountPaise: monthlyFeePaise,
+      });
+    }
+  }
+
+  const baseFeePaise = fullMonths * monthlyFeePaise;
+  const totalMembershipFeePaise = extraChargesPaise + baseFeePaise;
+  const totalPayablePaise = Math.max(
+    0,
+    totalMembershipFeePaise + depositPaise - discountPaise,
+  );
+
+  return {
+    startDate: toIsoDate(startDt),
+    planStartDate: toIsoDate(planStartDt),
+    endMonth: input.endMonth,
+    endDate: endDateIso,
+    totalDays,
+    extraDays,
+    extraDayRatePaise: dailyRatePaise,
+    extraChargesPaise,
+    fullMonths,
+    monthlyFeePaise,
+    baseFeePaise,
+    totalMembershipFeePaise,
+    depositPaise,
+    discountPaise,
+    totalPayablePaise,
+    monthBreakdown,
+  };
+}
+
 /**
  * Formats integer paise in Indian currency (`₹1,863.31` or `₹700`).
  */

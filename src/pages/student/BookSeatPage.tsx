@@ -12,7 +12,6 @@ import {
   Lock,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -24,6 +23,8 @@ import { apiFetch } from '../../services/apiClient';
 import {
   formatCalendarDateIn,
   formatInr,
+  getLastDayOfMonthIso,
+  type MonthChargeLine,
 } from '../../utils/membershipBilling';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
@@ -104,7 +105,13 @@ interface SeatMapResponse {
 interface PreviewSummary {
   startDate: string;
   planStartDate: string;
+  endMonth?: string;
   endDate: string;
+  totalDays?: number;
+  fullMonths?: number;
+  monthlyFeePaise?: number;
+  totalMembershipFeePaise?: number;
+  monthBreakdown?: MonthChargeLine[];
   durationValue: number;
   durationUnit: string;
   planName: string;
@@ -175,6 +182,7 @@ export default function BookSeatPage() {
     'OLD_ADMISSION' | 'NEW_ADMISSION' | ''
   >('');
   const [startDate, setStartDate] = useState<string>('');
+  const [endMonth, setEndMonth] = useState<string>('');
   const [carryForwardDeposit, setCarryForwardDeposit] = useState<boolean>(isRenewMode);
 
   const [preview, setPreview] = useState<PreviewSummary | null>(null);
@@ -220,7 +228,11 @@ export default function BookSeatPage() {
       setHalls(res.halls);
       setPlans(res.plans);
       if (res.plans.length > 0 && !selectedPlanId) {
-        setSelectedPlanId(res.plans[0].id);
+        const monthlyBase =
+          res.plans.find(
+            (p) => p.durationUnit === 'MONTHS' && p.durationValue === 1,
+          ) ?? res.plans[0];
+        setSelectedPlanId(monthlyBase.id);
       }
       if (!isRenewMode && activeHoldRes?.booking && activeHoldRes?.summary) {
         setActiveHold(activeHoldRes.booking);
@@ -240,11 +252,18 @@ export default function BookSeatPage() {
   }, [loadHalls]);
 
   const loadSeatMap = useCallback(
-    async (hallId: string, slotId: string, planId: string, date: string) => {
+    async (
+      hallId: string,
+      slotId: string,
+      planId: string,
+      date: string,
+      endYm: string,
+    ) => {
       setLoadingSeats(true);
       try {
         const qs = new URLSearchParams();
         if (date) qs.set('startDate', date);
+        if (endYm) qs.set('endMonth', endYm);
         if (planId) qs.set('planId', planId);
         if (slotId) qs.set('timeSlotId', slotId);
         const res = await apiFetch<SeatMapResponse>(
@@ -269,6 +288,7 @@ export default function BookSeatPage() {
       selectedSlotId,
       selectedPlanId,
       startDate,
+      endMonth,
     );
     const timer = window.setInterval(() => {
       void loadSeatMap(
@@ -276,6 +296,7 @@ export default function BookSeatPage() {
         selectedSlotId,
         selectedPlanId,
         startDate,
+        endMonth,
       );
     }, 10000);
     return () => window.clearInterval(timer);
@@ -284,6 +305,7 @@ export default function BookSeatPage() {
     selectedSlotId,
     selectedPlanId,
     startDate,
+    endMonth,
     activeHold,
     loadSeatMap,
   ]);
@@ -293,9 +315,9 @@ export default function BookSeatPage() {
       !selectedHall ||
       !selectedSeatId ||
       !selectedSlotId ||
-      !selectedPlanId ||
       !admissionType ||
-      !startDate
+      !startDate ||
+      !endMonth
     ) {
       setPreview(null);
       setPreviewError('');
@@ -315,9 +337,10 @@ export default function BookSeatPage() {
               hallId: selectedHall.id,
               seatId: selectedSeatId,
               timeSlotId: selectedSlotId,
-              planId: selectedPlanId,
+              planId: selectedPlanId || undefined,
               admissionType,
               startDate,
+              endMonth,
               carryForwardDeposit,
             }),
           },
@@ -347,6 +370,7 @@ export default function BookSeatPage() {
     selectedPlanId,
     admissionType,
     startDate,
+    endMonth,
     carryForwardDeposit,
   ]);
 
@@ -380,14 +404,48 @@ export default function BookSeatPage() {
     setError(null);
   };
 
+  const endMonthOptions = useMemo(() => {
+    const baseYm = startDate
+      ? startDate.slice(0, 7)
+      : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })
+          .format(new Date())
+          .slice(0, 7);
+    const [yStr, mStr] = baseYm.split('-');
+    const baseYear = Number(yStr);
+    const baseMonthIdx = Number(mStr) - 1;
+    const opts: Array<{ value: string; label: string }> = [];
+    for (let i = 0; i < 18; i += 1) {
+      const dt = new Date(Date.UTC(baseYear, baseMonthIdx + i, 1));
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth() + 1;
+      const val = `${y}-${String(m).padStart(2, '0')}`;
+      const label = new Intl.DateTimeFormat('en-IN', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(dt);
+      opts.push({ value: val, label });
+    }
+    return opts;
+  }, [startDate]);
+
+  const calculatedExpiryDate = useMemo(() => {
+    if (!endMonth) return '';
+    try {
+      return getLastDayOfMonthIso(endMonth);
+    } catch {
+      return '';
+    }
+  }, [endMonth]);
+
   const handleCreateHold = async () => {
     if (
       !selectedHall ||
       !selectedSeatId ||
       !selectedSlotId ||
-      !selectedPlanId ||
       !admissionType ||
-      !startDate
+      !startDate ||
+      !endMonth
     ) {
       return;
     }
@@ -406,9 +464,10 @@ export default function BookSeatPage() {
             hallId: selectedHall.id,
             seatId: selectedSeatId,
             timeSlotId: selectedSlotId,
-            planId: selectedPlanId,
+            planId: selectedPlanId || undefined,
             admissionType,
             startDate,
+            endMonth,
             carryForwardDeposit,
             idempotencyKey,
           }),
@@ -427,6 +486,7 @@ export default function BookSeatPage() {
           selectedSlotId,
           selectedPlanId,
           startDate,
+          endMonth,
         );
       }
     } finally {
@@ -721,6 +781,7 @@ export default function BookSeatPage() {
                     selectedSlotId,
                     selectedPlanId,
                     startDate,
+                    endMonth,
                   )
                 }
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-[#FFFFFF] px-3.5 py-2 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
@@ -792,29 +853,6 @@ export default function BookSeatPage() {
                     </div>
 
                     <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
-                        Membership Plan
-                      </label>
-                      {plans.length === 0 ? (
-                        <p className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
-                          No active membership plans with configured fees are
-                          available yet. Please contact the administrator.
-                        </p>
-                      ) : (
-                        <CustomSelect
-                          value={selectedPlanId}
-                          onChange={setSelectedPlanId}
-                          options={plans.map((p) => ({
-                            value: p.id,
-                            label: `${p.name} (${formatInr(p.baseFeePaise)})`,
-                            icon: Sparkles,
-                          }))}
-                          placeholder="Select membership plan"
-                        />
-                      )}
-                    </div>
-
-                    <div>
                       <p className="mb-1.5 block text-xs font-semibold text-[#29384C]">
                         Admission Type <span className="text-[#DC2626]">*</span>
                       </p>
@@ -873,7 +911,17 @@ export default function BookSeatPage() {
                           id="membership-start-date"
                           type="date"
                           value={startDate}
-                          onChange={(e) => setStartDate(e.target.value)}
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
+                            setStartDate(nextStart);
+                            if (
+                              nextStart &&
+                              endMonth &&
+                              endMonth < nextStart.slice(0, 7)
+                            ) {
+                              setEndMonth(nextStart.slice(0, 7));
+                            }
+                          }}
                           placeholder="Select membership start date"
                           className={`w-full rounded-xl border border-[#E3EAF2] bg-white py-2.5 pr-3.5 pl-10 text-sm outline-none focus:border-[#477BC4] ${
                             startDate
@@ -888,6 +936,41 @@ export default function BookSeatPage() {
                           {startDate.split('-').reverse().join('/')}
                         </p>
                       ) : null}
+                    </div>
+
+                    <div>
+                      <label
+                        id="membership-end-month-label"
+                        htmlFor="membership-end-month"
+                        className="mb-1.5 block text-xs font-semibold text-[#29384C]"
+                      >
+                        Membership End Month
+                      </label>
+                      {plans.length === 0 ? (
+                        <p className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs text-[#92400E]">
+                          Monthly fee configuration is not available yet.
+                        </p>
+                      ) : (
+                        <CustomSelect
+                          id="membership-end-month"
+                          labelId="membership-end-month-label"
+                          value={endMonth}
+                          onChange={setEndMonth}
+                          options={endMonthOptions}
+                          placeholder="Select end month"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                        Automatically Calculated Membership Expiry Date
+                      </label>
+                      <div className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] px-3.5 py-2.5 text-sm font-semibold text-[#29384C]">
+                        {calculatedExpiryDate
+                          ? formatCalendarDateIn(calculatedExpiryDate)
+                          : 'Select Membership End Month'}
+                      </div>
                     </div>
 
                     {isRenewMode ? (
@@ -918,53 +1001,89 @@ export default function BookSeatPage() {
                   ) : preview ? (
                     <div className="mt-5 space-y-2 border-t border-[#E3EAF2] pt-4 text-xs">
                       <div className="flex justify-between gap-2">
-                        <span className="text-[#64748B]">Start Date</span>
+                        <span className="text-[#64748B]">
+                          Membership Start Date
+                        </span>
                         <span className="text-right font-semibold text-[#29384C]">
                           {formatCalendarDateIn(preview.startDate)}
                         </span>
                       </div>
                       <div className="flex justify-between gap-2">
-                        <span className="text-[#64748B]">Valid Period</span>
+                        <span className="text-[#64748B]">
+                          Membership Expiry Date
+                        </span>
                         <span className="text-right font-semibold text-[#29384C]">
-                          {formatCalendarDateIn(preview.startDate)} to{' '}
                           {formatCalendarDateIn(preview.endDate)}
                         </span>
                       </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#64748B]">Selected Plan</span>
-                        <span className="text-right font-semibold text-[#29384C]">
-                          {preview.planName}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2 border-t border-[#E3EAF2] pt-2">
-                        <span className="text-[#64748B]">Membership Fee</span>
-                        <span className="font-semibold text-[#29384C]">
-                          {formatInr(preview.baseFeePaise)}
-                        </span>
-                      </div>
-                      {preview.extraDays > 0 ? (
-                        <div className="space-y-1.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-2.5">
-                          <div className="flex justify-between gap-2 text-[#92400E]">
-                            <span>Extra Days</span>
-                            <span className="font-semibold">
-                              {preview.extraDays}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2 text-[#92400E]">
-                            <span>Extra Daily Rate</span>
-                            <span className="font-semibold">
-                              {formatInr(preview.extraDayRatePaise)}
-                            </span>
-                          </div>
-                          <div className="flex justify-between gap-2 border-t border-[#FDE68A]/70 pt-1 font-semibold text-[#92400E]">
-                            <span>
-                              Extra Days Charge ({preview.extraDays} ×{' '}
-                              {formatInr(preview.extraDayRatePaise)})
-                            </span>
-                            <span>{formatInr(preview.extraChargesPaise)}</span>
-                          </div>
+                      {preview.totalDays ? (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-[#64748B]">
+                            Total Membership Duration
+                          </span>
+                          <span className="text-right font-semibold text-[#29384C]">
+                            {preview.totalDays} days
+                          </span>
                         </div>
                       ) : null}
+
+                      {preview.monthBreakdown &&
+                      preview.monthBreakdown.length > 0 ? (
+                        <div className="space-y-1.5 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-2.5">
+                          <p className="text-[11px] font-bold text-[#29384C]">
+                            Month-Wise Membership Charges
+                          </p>
+                          {preview.monthBreakdown.map((m) => (
+                            <div
+                              key={m.month}
+                              className="flex justify-between gap-2 text-[11px]"
+                            >
+                              <span className="text-[#64748B]">
+                                {m.label}{' '}
+                                {m.type === 'PARTIAL'
+                                  ? `(${m.days} days × ${formatInr(preview.extraDayRatePaise)})`
+                                  : '(Full Month)'}
+                              </span>
+                              <span className="font-semibold text-[#29384C]">
+                                {formatInr(m.amountPaise)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+
+                      {preview.extraDays > 0 ? (
+                        <div className="flex justify-between gap-2 text-[#92400E]">
+                          <span>
+                            Partial Month ({preview.extraDays} days ×{' '}
+                            {formatInr(preview.extraDayRatePaise)})
+                          </span>
+                          <span className="font-semibold">
+                            {formatInr(preview.extraChargesPaise)}
+                          </span>
+                        </div>
+                      ) : null}
+                      {(preview.fullMonths ?? 0) > 0 ? (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-[#64748B]">
+                            Full Calendar Months ({preview.fullMonths})
+                          </span>
+                          <span className="font-semibold text-[#29384C]">
+                            {formatInr(preview.baseFeePaise)}
+                          </span>
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between gap-2 border-t border-[#E3EAF2] pt-2">
+                        <span className="text-[#64748B]">
+                          Total Membership Fee
+                        </span>
+                        <span className="font-semibold text-[#29384C]">
+                          {formatInr(
+                            preview.totalMembershipFeePaise ??
+                              preview.baseFeePaise + preview.extraChargesPaise,
+                          )}
+                        </span>
+                      </div>
                       {preview.admissionType === 'OLD_ADMISSION' ? (
                         <div className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-2.5 text-[11px] font-medium text-[#1E40AF]">
                           Refundable deposit already paid — subject to admin
@@ -1009,9 +1128,9 @@ export default function BookSeatPage() {
                       !eligibility.profileComplete ||
                       !selectedSeatId ||
                       !selectedSlotId ||
-                      !selectedPlanId ||
                       !admissionType ||
                       !startDate ||
+                      !endMonth ||
                       !preview ||
                       creatingHold
                     }
@@ -1023,7 +1142,7 @@ export default function BookSeatPage() {
                     ) : (
                       <CreditCard className="h-4 w-4" />
                     )}
-                    Proceed to UPI Checkout
+                    Proceed to Payment Checkout
                   </button>
                 </div>
               </div>

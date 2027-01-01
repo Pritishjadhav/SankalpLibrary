@@ -28,7 +28,9 @@ import {
 } from '../services/storageService';
 import {
   computeCalendarBilling,
+  computeCalendarMonthRangeBilling,
   formatInr,
+  getLastDayOfMonthIso,
 } from '../../src/utils/membershipBilling';
 import {
   calculateMembershipEndDate,
@@ -252,7 +254,16 @@ bookingRouter.get('/halls/:hallId/seats', async (req, res) => {
         : today;
 
     let endDate = startDate;
-    if (typeof req.query.planId === 'string' && req.query.planId) {
+    if (
+      typeof req.query.endMonth === 'string' &&
+      /^\d{4}-\d{2}$/.test(req.query.endMonth)
+    ) {
+      try {
+        endDate = parseCalendarDate(getLastDayOfMonthIso(req.query.endMonth));
+      } catch {
+        endDate = startDate;
+      }
+    } else if (typeof req.query.planId === 'string' && req.query.planId) {
       const plan = await prisma.membershipPlan.findUnique({
         where: { id: req.query.planId },
       });
@@ -390,15 +401,44 @@ bookingRouter.get('/halls/:hallId/seats', async (req, res) => {
   }
 });
 
-const previewSchema = z.object({
-  hallId: z.string().min(1),
-  seatId: z.string().min(1),
-  timeSlotId: z.string().min(1),
-  planId: z.string().min(1),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  admissionType: z.enum(['OLD_ADMISSION', 'NEW_ADMISSION']),
-  carryForwardDeposit: z.boolean().optional().default(false),
-});
+async function resolveMonthlyBasePlanId(
+  requestedPlanId?: string,
+): Promise<string> {
+  if (requestedPlanId) return requestedPlanId;
+  const monthlyPlan = await prisma.membershipPlan.findFirst({
+    where: {
+      isActive: true,
+      durationUnit: 'MONTHS',
+      durationValue: 1,
+      baseFeePaise: { gt: 0 },
+    },
+    orderBy: { displayOrder: 'asc' },
+  });
+  if (monthlyPlan) return monthlyPlan.id;
+  const fallback = await prisma.membershipPlan.findFirst({
+    where: { isActive: true, baseFeePaise: { gt: 0 } },
+    orderBy: { displayOrder: 'asc' },
+  });
+  if (!fallback) {
+    throw new Error('No active membership plan configured.');
+  }
+  return fallback.id;
+}
+
+const previewSchema = z
+  .object({
+    hallId: z.string().min(1),
+    seatId: z.string().min(1),
+    timeSlotId: z.string().min(1),
+    planId: z.string().min(1).optional(),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    endMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+    admissionType: z.enum(['OLD_ADMISSION', 'NEW_ADMISSION']),
+    carryForwardDeposit: z.boolean().optional().default(false),
+  })
+  .refine((d) => Boolean(d.endMonth || d.planId), {
+    message: 'Please select a Membership End Month or Plan.',
+  });
 
 bookingRouter.post('/preview', async (req, res) => {
   const parsed = previewSchema.safeParse(req.body);
@@ -406,7 +446,7 @@ bookingRouter.post('/preview', async (req, res) => {
     return res.status(400).json({
       success: false,
       message:
-        'Please select hall, seat, time slot, plan, admission type, and start date.',
+        'Please select hall, seat, time slot, admission type, start date, and end month.',
     });
   }
 
@@ -415,11 +455,13 @@ bookingRouter.post('/preview', async (req, res) => {
     const {
       hallId,
       timeSlotId,
-      planId,
+      planId: rawPlanId,
       startDate: startStr,
+      endMonth,
       admissionType,
       carryForwardDeposit,
     } = parsed.data;
+    const planId = await resolveMonthlyBasePlanId(rawPlanId);
 
     const student = await prisma.user.findUnique({
       where: { id: userId },
@@ -464,21 +506,44 @@ bookingRouter.post('/preview', async (req, res) => {
       studentId: userId,
     });
 
-    const billing = computeCalendarBilling({
-      startDateIso: startStr,
-      durationValue: pricing.plan.durationValue,
-      durationUnit: pricing.plan.durationUnit,
-      baseFeePaise: pricing.baseFeePaise,
-      depositPaise: pricing.depositPaise,
-      discountPaise: pricing.discountPaise,
-    });
+    const rangeBilling = endMonth
+      ? computeCalendarMonthRangeBilling({
+          startDateIso: startStr,
+          endMonth,
+          monthlyFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        })
+      : null;
+
+    const billing = rangeBilling
+      ? {
+          startDate: rangeBilling.startDate,
+          planStartDate: rangeBilling.planStartDate,
+          endDate: rangeBilling.endDate,
+          extraDays: rangeBilling.extraDays,
+          extraDayRatePaise: rangeBilling.extraDayRatePaise,
+          extraChargesPaise: rangeBilling.extraChargesPaise,
+          baseFeePaise: rangeBilling.baseFeePaise,
+          depositPaise: rangeBilling.depositPaise,
+          discountPaise: rangeBilling.discountPaise,
+          totalPayablePaise: rangeBilling.totalPayablePaise,
+        }
+      : computeCalendarBilling({
+          startDateIso: startStr,
+          durationValue: pricing.plan.durationValue,
+          durationUnit: pricing.plan.durationUnit,
+          baseFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        });
     const today = parseCalendarDate(getKolkataTodayIso());
     const endDate = parseCalendarDate(billing.endDate);
     if (endDate < today) {
       return res.status(400).json({
         success: false,
         message:
-          'The selected membership period has already expired. Please select a more recent start date.',
+          'The selected membership period has already expired. Please select a more recent start date or later end month.',
       });
     }
 
@@ -504,10 +569,20 @@ bookingRouter.post('/preview', async (req, res) => {
       summary: {
         startDate: billing.startDate,
         planStartDate: billing.planStartDate,
+        endMonth: rangeBilling?.endMonth ?? billing.endDate.slice(0, 7),
         endDate: billing.endDate,
-        durationValue: pricing.plan.durationValue,
+        totalDays: rangeBilling?.totalDays ?? undefined,
+        fullMonths: rangeBilling?.fullMonths ?? pricing.plan.durationValue,
+        monthlyFeePaise: rangeBilling?.monthlyFeePaise ?? pricing.baseFeePaise,
+        totalMembershipFeePaise:
+          rangeBilling?.totalMembershipFeePaise ??
+          billing.baseFeePaise + billing.extraChargesPaise,
+        monthBreakdown: rangeBilling?.monthBreakdown ?? [],
+        durationValue: rangeBilling?.fullMonths ?? pricing.plan.durationValue,
         durationUnit: pricing.plan.durationUnit,
-        planName: pricing.plan.name,
+        planName: rangeBilling
+          ? `Calendar Membership (${rangeBilling.totalDays} days)`
+          : pricing.plan.name,
         admissionType,
         depositVerificationStatus,
         extraDays: billing.extraDays,
@@ -557,14 +632,16 @@ bookingRouter.post('/hold', async (req, res) => {
     hallId,
     seatId,
     timeSlotId,
-    planId,
+    planId: rawPlanId,
     startDate: startStr,
+    endMonth,
     admissionType,
     carryForwardDeposit,
     idempotencyKey,
   } = parsed.data;
 
   try {
+    const planId = await resolveMonthlyBasePlanId(rawPlanId);
     if (idempotencyKey) {
       const existing = await prisma.booking.findUnique({
         where: { idempotencyKey },
@@ -652,7 +729,7 @@ bookingRouter.post('/hold', async (req, res) => {
       studentId: userId,
     });
 
-    const depositVerificationStatus = pricing.isDepositExempted
+    const holdDepositStatus = pricing.isDepositExempted
       ? 'EXEMPTED'
       : admissionType === 'OLD_ADMISSION'
         ? pricing.heldDepositPaise > 0
@@ -660,14 +737,40 @@ bookingRouter.post('/hold', async (req, res) => {
           : 'PENDING'
         : 'NOT_APPLICABLE';
 
-    const billing = computeCalendarBilling({
-      startDateIso: startStr,
-      durationValue: pricing.plan.durationValue,
-      durationUnit: pricing.plan.durationUnit,
-      baseFeePaise: pricing.baseFeePaise,
-      depositPaise: pricing.depositPaise,
-      discountPaise: pricing.discountPaise,
-    });
+    const holdRangeBilling = endMonth
+      ? computeCalendarMonthRangeBilling({
+          startDateIso: startStr,
+          endMonth,
+          monthlyFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        })
+      : null;
+
+    const holdBilling = holdRangeBilling
+      ? {
+          startDate: holdRangeBilling.startDate,
+          planStartDate: holdRangeBilling.planStartDate,
+          endDate: holdRangeBilling.endDate,
+          extraDays: holdRangeBilling.extraDays,
+          extraDayRatePaise: holdRangeBilling.extraDayRatePaise,
+          extraChargesPaise: holdRangeBilling.extraChargesPaise,
+          baseFeePaise: holdRangeBilling.baseFeePaise,
+          depositPaise: holdRangeBilling.depositPaise,
+          discountPaise: holdRangeBilling.discountPaise,
+          totalPayablePaise: holdRangeBilling.totalPayablePaise,
+        }
+      : computeCalendarBilling({
+          startDateIso: startStr,
+          durationValue: pricing.plan.durationValue,
+          durationUnit: pricing.plan.durationUnit,
+          baseFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        });
+
+    const billing = holdBilling;
+    const depositVerificationStatus = holdDepositStatus;
     const endDate = parseCalendarDate(billing.endDate);
     if (endDate < today) {
       return res.status(400).json({
@@ -717,9 +820,22 @@ bookingRouter.post('/hold', async (req, res) => {
               : 0,
           holdExpiresAt,
           pricingSnapshot: {
-            planName: pricing.plan.name,
-            durationValue: pricing.plan.durationValue,
+            planName: holdRangeBilling
+              ? `Calendar Membership (${holdRangeBilling.totalDays} days)`
+              : pricing.plan.name,
+            durationValue:
+              holdRangeBilling?.fullMonths ?? pricing.plan.durationValue,
             durationUnit: pricing.plan.durationUnit,
+            endMonth: holdRangeBilling?.endMonth ?? billing.endDate.slice(0, 7),
+            totalDays: holdRangeBilling?.totalDays ?? null,
+            fullMonths:
+              holdRangeBilling?.fullMonths ?? pricing.plan.durationValue,
+            monthlyFeePaise:
+              holdRangeBilling?.monthlyFeePaise ?? pricing.baseFeePaise,
+            totalMembershipFeePaise:
+              holdRangeBilling?.totalMembershipFeePaise ??
+              billing.baseFeePaise + billing.extraChargesPaise,
+            monthBreakdown: holdRangeBilling?.monthBreakdown ?? [],
             admissionType,
             depositVerificationStatus,
             planStartDate: billing.planStartDate,
@@ -1493,12 +1609,17 @@ bookingRouter.get('/renewal-context', async (req, res) => {
   }
 });
 
-const renewSchema = z.object({
-  membershipId: z.string().min(1),
-  planId: z.string().min(1),
-  seatId: z.string().min(1).optional(),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-});
+const renewSchema = z
+  .object({
+    membershipId: z.string().min(1),
+    planId: z.string().min(1).optional(),
+    seatId: z.string().min(1).optional(),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    endMonth: z.string().regex(/^\d{4}-\d{2}$/).optional(),
+  })
+  .refine((d) => Boolean(d.endMonth || d.planId), {
+    message: 'Please select a Membership End Month or Plan.',
+  });
 
 bookingRouter.post('/renew/preview', async (req, res) => {
   try {
@@ -1509,7 +1630,8 @@ bookingRouter.post('/renew/preview', async (req, res) => {
         .status(400)
         .json({ success: false, message: 'Invalid renewal preview input.' });
     }
-    const { membershipId, planId } = parsed.data;
+    const { membershipId, planId: rawPlanId, endMonth } = parsed.data;
+    const planId = await resolveMonthlyBasePlanId(rawPlanId);
     const membership = await prisma.membership.findFirst({
       where: { id: membershipId, userId },
     });
@@ -1531,25 +1653,52 @@ bookingRouter.post('/renew/preview', async (req, res) => {
       hallId: membership.hallId,
       timeSlotId: membership.timeSlotId,
       carryForwardDepositPaise: membership.depositPaise,
+      studentId: userId,
     });
 
-    const endDate = calculateMembershipEndDate(
-      startDate,
-      pricing.plan.durationValue,
-      pricing.plan.durationUnit,
-    );
+    const startIso = startDate.toISOString().slice(0, 10);
+    const rangeBilling = endMonth
+      ? computeCalendarMonthRangeBilling({
+          startDateIso: startIso,
+          endMonth,
+          monthlyFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        })
+      : null;
+
+    const endDate = rangeBilling
+      ? parseCalendarDate(rangeBilling.endDate)
+      : calculateMembershipEndDate(
+          startDate,
+          pricing.plan.durationValue,
+          pricing.plan.durationUnit,
+        );
 
     return res.json({
       success: true,
       summary: {
-        startDate: startDate.toISOString().slice(0, 10),
+        startDate: startIso,
+        endMonth: rangeBilling?.endMonth ?? endDate.toISOString().slice(0, 7),
         endDate: endDate.toISOString().slice(0, 10),
-        planName: pricing.plan.name,
-        baseFeePaise: pricing.baseFeePaise,
-        depositPaise: pricing.depositPaise,
+        totalDays: rangeBilling?.totalDays ?? undefined,
+        extraDays: rangeBilling?.extraDays ?? 0,
+        extraDayRatePaise: rangeBilling?.extraDayRatePaise ?? 2333,
+        extraChargesPaise: rangeBilling?.extraChargesPaise ?? 0,
+        fullMonths: rangeBilling?.fullMonths ?? pricing.plan.durationValue,
+        monthlyFeePaise: rangeBilling?.monthlyFeePaise ?? pricing.baseFeePaise,
+        totalMembershipFeePaise:
+          rangeBilling?.totalMembershipFeePaise ?? pricing.baseFeePaise,
+        monthBreakdown: rangeBilling?.monthBreakdown ?? [],
+        planName: rangeBilling
+          ? `Calendar Membership (${rangeBilling.totalDays} days)`
+          : pricing.plan.name,
+        baseFeePaise: rangeBilling?.baseFeePaise ?? pricing.baseFeePaise,
+        depositPaise: rangeBilling?.depositPaise ?? pricing.depositPaise,
         carryForwardAppliedPaise: pricing.carryForwardAppliedPaise,
         discountPaise: pricing.discountPaise,
-        totalPayablePaise: pricing.totalPayablePaise,
+        totalPayablePaise:
+          rangeBilling?.totalPayablePaise ?? pricing.totalPayablePaise,
       },
     });
   } catch (err) {
@@ -1571,7 +1720,13 @@ bookingRouter.post('/renew', async (req, res) => {
         .json({ success: false, message: 'Invalid renewal request.' });
     }
 
-    const { membershipId, planId, seatId: requestedSeatId } = parsed.data;
+    const {
+      membershipId,
+      planId: rawPlanId,
+      seatId: requestedSeatId,
+      endMonth,
+    } = parsed.data;
+    const planId = await resolveMonthlyBasePlanId(rawPlanId);
     const membership = await prisma.membership.findFirst({
       where: { id: membershipId, userId },
       include: { hall: true, seat: true, timeSlot: true, plan: true },
@@ -1622,12 +1777,25 @@ bookingRouter.post('/renew', async (req, res) => {
       hallId: membership.hallId,
       timeSlotId: membership.timeSlotId,
       carryForwardDepositPaise: membership.depositPaise,
+      studentId: userId,
     });
-    const endDate = calculateMembershipEndDate(
-      startDate,
-      pricing.plan.durationValue,
-      pricing.plan.durationUnit,
-    );
+    const startIso = startDate.toISOString().slice(0, 10);
+    const rangeBilling = endMonth
+      ? computeCalendarMonthRangeBilling({
+          startDateIso: startIso,
+          endMonth,
+          monthlyFeePaise: pricing.baseFeePaise,
+          depositPaise: pricing.depositPaise,
+          discountPaise: pricing.discountPaise,
+        })
+      : null;
+    const endDate = rangeBilling
+      ? parseCalendarDate(rangeBilling.endDate)
+      : calculateMembershipEndDate(
+          startDate,
+          pricing.plan.durationValue,
+          pricing.plan.durationUnit,
+        );
 
     const settings = await prisma.paymentSettings.findUnique({
       where: { id: 'default' },
@@ -1659,22 +1827,33 @@ bookingRouter.post('/renew', async (req, res) => {
           endDate,
           bookingStatus: 'CHECKOUT_HOLD',
           paymentStatus: 'UNPAID',
-          baseFeePaise: pricing.baseFeePaise,
-          depositPaise: pricing.depositPaise,
+          baseFeePaise: rangeBilling?.baseFeePaise ?? pricing.baseFeePaise,
+          extraChargesPaise: rangeBilling?.extraChargesPaise ?? 0,
+          depositPaise: rangeBilling?.depositPaise ?? pricing.depositPaise,
           discountPaise: pricing.discountPaise,
-          totalPayablePaise: pricing.totalPayablePaise,
+          totalPayablePaise:
+            rangeBilling?.totalPayablePaise ?? pricing.totalPayablePaise,
           holdExpiresAt,
           pricingSnapshot: {
             isRenewal: true,
             renewedFromMembershipId: membership.id,
             previousPlanName: membership.plan.name,
             previousEndDate: membership.endDate.toISOString().slice(0, 10),
-            planName: pricing.plan.name,
-            baseFeePaise: pricing.baseFeePaise,
-            depositPaise: pricing.depositPaise,
+            endMonth: rangeBilling?.endMonth ?? endDate.toISOString().slice(0, 7),
+            totalDays: rangeBilling?.totalDays ?? null,
+            extraDays: rangeBilling?.extraDays ?? 0,
+            extraChargesPaise: rangeBilling?.extraChargesPaise ?? 0,
+            fullMonths: rangeBilling?.fullMonths ?? pricing.plan.durationValue,
+            monthBreakdown: rangeBilling?.monthBreakdown ?? [],
+            planName: rangeBilling
+              ? `Calendar Membership (${rangeBilling.totalDays} days)`
+              : pricing.plan.name,
+            baseFeePaise: rangeBilling?.baseFeePaise ?? pricing.baseFeePaise,
+            depositPaise: rangeBilling?.depositPaise ?? pricing.depositPaise,
             carryForwardAppliedPaise: pricing.carryForwardAppliedPaise,
             discountPaise: pricing.discountPaise,
-            totalPayablePaise: pricing.totalPayablePaise,
+            totalPayablePaise:
+              rangeBilling?.totalPayablePaise ?? pricing.totalPayablePaise,
           },
         },
         include: { hall: true, seat: true, timeSlot: true, plan: true },

@@ -42,6 +42,13 @@ vi.mock('../../context/NotificationContext', () => ({
 describe('BookSeatPage start date and billing', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    if (!globalThis.ResizeObserver) {
+      globalThis.ResizeObserver = class ResizeObserver {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
   });
 
   it('keeps Membership Start Date empty by default, allows previous dates, and enables checkout only after selection', async () => {
@@ -139,6 +146,7 @@ describe('BookSeatPage start date and billing', () => {
           summary: {
             startDate: '2026-12-25',
             planStartDate: '2027-01-01',
+            endMonth: '2027-01',
             endDate: '2027-01-31',
             durationValue: 1,
             durationUnit: 'MONTHS',
@@ -146,11 +154,30 @@ describe('BookSeatPage start date and billing', () => {
             extraDays: 7,
             extraDayRatePaise: 2333,
             extraChargesPaise: 16331,
+            fullMonths: 1,
+            monthlyFeePaise: 70000,
             baseFeePaise: 70000,
+            totalMembershipFeePaise: 86331,
             depositPaise: 100000,
             carryForwardAppliedPaise: 0,
             discountPaise: 0,
             totalPayablePaise: 186331,
+            monthBreakdown: [
+              {
+                month: '2026-12',
+                label: 'December 2026',
+                type: 'PARTIAL',
+                days: 7,
+                amountPaise: 16331,
+              },
+              {
+                month: '2027-01',
+                label: 'January 2027',
+                type: 'FULL',
+                days: 31,
+                amountPaise: 70000,
+              },
+            ],
             paymentSettings: {
               recipientName: 'Sankalp Abhyasika',
               upiId: 'sankalp@upi',
@@ -188,14 +215,20 @@ describe('BookSeatPage start date and billing', () => {
     ).toBeInTheDocument();
 
     const proceedBtn = screen.getByRole('button', {
-      name: /Proceed to UPI Checkout/i,
+      name: /Proceed to Payment Checkout/i,
     });
     expect(proceedBtn).toBeDisabled();
 
-    // Select seat 01 and choose a previous date (25/12/2026)
+    // Select seat 01 and choose a previous date (25/12/2026) and end month (January 2027)
     const seatBtn = await screen.findByRole('button', { name: /01/i });
     fireEvent.click(seatBtn);
     fireEvent.change(dateInput, { target: { value: '2026-12-25' } });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Membership End Month/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'January 2027' }),
+    );
 
     // Still disabled until Admission Type is selected
     expect(proceedBtn).toBeDisabled();
@@ -209,7 +242,7 @@ describe('BookSeatPage start date and billing', () => {
       expect(screen.getByText('₹1,863.31')).toBeInTheDocument();
     });
     expect(screen.getByText('Selected: 25/12/2026')).toBeInTheDocument();
-    expect(screen.getByText('₹163.31')).toBeInTheDocument();
+    expect(screen.getAllByText('₹163.31').length).toBeGreaterThanOrEqual(1);
     expect(proceedBtn).not.toBeDisabled();
   });
 
@@ -304,6 +337,7 @@ describe('BookSeatPage start date and billing', () => {
           summary: {
             startDate: '2027-01-01',
             planStartDate: '2027-01-01',
+            endMonth: '2027-01',
             endDate: '2027-01-31',
             durationValue: 1,
             durationUnit: 'MONTHS',
@@ -311,7 +345,10 @@ describe('BookSeatPage start date and billing', () => {
             extraDays: 0,
             extraDayRatePaise: 2333,
             extraChargesPaise: 0,
+            fullMonths: 1,
+            monthlyFeePaise: 70000,
             baseFeePaise: 70000,
+            totalMembershipFeePaise: 70000,
             depositPaise: isOld ? 0 : 100000,
             admissionType: parsed.admissionType ?? 'NEW_ADMISSION',
             depositNotice: isOld
@@ -349,6 +386,12 @@ describe('BookSeatPage start date and billing', () => {
     fireEvent.change(await screen.findByLabelText('Membership Start Date'), {
       target: { value: '2027-01-01' },
     });
+    fireEvent.click(
+      screen.getByRole('button', { name: /Membership End Month/i }),
+    );
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'January 2027' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: /Old Admission/i }));
 
     await waitFor(() => {

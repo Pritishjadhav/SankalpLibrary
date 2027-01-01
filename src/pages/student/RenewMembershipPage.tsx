@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  Clock,
-  Loader2,
-  RefreshCw,
-} from 'lucide-react';
+import { Calendar, AlertTriangle, ArrowLeft, Clock, Loader2, RefreshCw } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CustomSelect } from '../../components/CustomSelect';
 import { PaymentSubmissionPanel } from '../../components/PaymentSubmissionPanel';
 import { DashboardLayout } from '../../layouts/DashboardLayout';
 import { apiFetch } from '../../services/apiClient';
+import {
+  formatCalendarDateIn,
+  formatInr,
+  getLastDayOfMonthIso,
+  type MonthChargeLine,
+} from '../../utils/membershipBilling';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
 interface RenewalPlan {
@@ -61,16 +61,40 @@ interface RenewalContextResponse {
 interface PreviewSummary {
   startDate: string;
   endDate: string;
+  endMonth?: string;
   planName: string;
   baseFeePaise: number;
+  extraDays?: number;
+  extraDayRatePaise?: number;
+  extraChargesPaise?: number;
+  fullMonths?: number;
+  monthlyFeePaise?: number;
+  totalMembershipFeePaise?: number;
+  monthBreakdown?: MonthChargeLine[];
   depositPaise: number;
   carryForwardAppliedPaise: number;
   discountPaise: number;
   totalPayablePaise: number;
 }
 
-function fmtInr(paise: number): string {
-  return `₹${(paise / 100).toLocaleString('en-IN')}`;
+function buildRenewalEndMonthOptions(startDateIso: string, count = 18) {
+  const [yStr, mStr] = startDateIso.slice(0, 7).split('-');
+  const startYear = Number(yStr);
+  const startMonth = Number(mStr);
+  if (!startYear || !startMonth) return [];
+
+  const fmt = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'UTC',
+    month: 'long',
+    year: 'numeric',
+  });
+  const options: Array<{ value: string; label: string }> = [];
+  for (let i = 0; i < count; i++) {
+    const dt = new Date(Date.UTC(startYear, startMonth - 1 + i, 1));
+    const ym = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+    options.push({ value: ym, label: fmt.format(dt) });
+  }
+  return options;
 }
 
 export default function RenewMembershipPage() {
@@ -80,6 +104,7 @@ export default function RenewMembershipPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [selectedPlanId, setSelectedPlanId] = useState('');
+  const [selectedEndMonth, setSelectedEndMonth] = useState('');
   const [selectedSeatId, setSelectedSeatId] = useState('');
   const [preview, setPreview] = useState<PreviewSummary | null>(null);
 
@@ -102,6 +127,8 @@ export default function RenewMembershipPage() {
         setSelectedPlanId(res.plans[0].id);
       }
       if (res.membership) {
+        const defaultYm = res.membership.defaultStartDate.slice(0, 7);
+        setSelectedEndMonth((prev) => (prev && prev >= defaultYm ? prev : defaultYm));
         if (res.membership.currentSeatAvailable) {
           setSelectedSeatId(res.membership.seat.id);
         } else if (res.membership.alternateSeats[0]) {
@@ -130,7 +157,7 @@ export default function RenewMembershipPage() {
   }, [loadContext]);
 
   useEffect(() => {
-    if (!ctx?.membership || !selectedPlanId) return;
+    if (!ctx?.membership || !selectedEndMonth) return;
     let cancelled = false;
     void apiFetch<{ success: boolean; summary: PreviewSummary }>(
       '/api/booking/renew/preview',
@@ -138,7 +165,8 @@ export default function RenewMembershipPage() {
         method: 'POST',
         body: JSON.stringify({
           membershipId: ctx.membership.id,
-          planId: selectedPlanId,
+          endMonth: selectedEndMonth,
+          planId: selectedPlanId || undefined,
         }),
       },
     )
@@ -151,10 +179,10 @@ export default function RenewMembershipPage() {
     return () => {
       cancelled = true;
     };
-  }, [ctx?.membership, selectedPlanId]);
+  }, [ctx?.membership, selectedEndMonth, selectedPlanId]);
 
   const handleInitiateRenewal = async () => {
-    if (!ctx?.membership || !selectedPlanId || !selectedSeatId) return;
+    if (!ctx?.membership || !selectedEndMonth || !selectedSeatId) return;
     setCreating(true);
     setError(null);
     try {
@@ -169,7 +197,8 @@ export default function RenewMembershipPage() {
         method: 'POST',
         body: JSON.stringify({
           membershipId: ctx.membership.id,
-          planId: selectedPlanId,
+          endMonth: selectedEndMonth,
+          planId: selectedPlanId || undefined,
           seatId: selectedSeatId,
         }),
       });
@@ -311,38 +340,48 @@ export default function RenewMembershipPage() {
                 </div>
               ) : null}
 
-              <div>
-                <label className="mb-2 block text-xs font-semibold text-[#29384C]">
-                  Select Renewal Membership Plan
-                </label>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {ctx.plans.map((p) => {
-                    const active = selectedPlanId === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setSelectedPlanId(p.id)}
-                        className={`cursor-pointer rounded-xl border p-4 text-left transition-all ${
-                          active
-                            ? 'border-[#477BC4] bg-[#E8F1FC]/70 ring-2 ring-[#477BC4]/20'
-                            : 'border-[#E3EAF2] bg-white hover:bg-[#F4F8FF]/50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-bold text-[#29384C]">
-                            {p.name}
-                          </span>
-                          <span className="text-sm font-bold text-[#477BC4]">
-                            {fmtInr(p.baseFeePaise)}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-[11px] text-[#64748B]">
-                          {p.durationValue} {p.durationUnit.toLowerCase()}
-                        </p>
-                      </button>
-                    );
-                  })}
+              <div className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                    Renewal Start Date
+                  </label>
+                  <div className="flex items-center gap-2 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] px-3.5 py-2.5 text-xs font-semibold text-[#29384C]">
+                    <Calendar className="h-4 w-4 text-[#477BC4]" />
+                    <span>{formatCalendarDateIn(ctx.membership.defaultStartDate)}</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                    Membership End Month <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <CustomSelect
+                    id="renewal-end-month"
+                    value={selectedEndMonth}
+                    onChange={setSelectedEndMonth}
+                    options={buildRenewalEndMonthOptions(
+                      ctx.membership.defaultStartDate,
+                    )}
+                    placeholder="Select membership end month"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#29384C]">
+                    Automatically Calculated Membership Expiry Date
+                  </label>
+                  <div className="flex items-center justify-between rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs">
+                    <span className="font-bold text-[#1E4E8C]">
+                      {selectedEndMonth
+                        ? formatCalendarDateIn(
+                            getLastDayOfMonthIso(selectedEndMonth),
+                          )
+                        : 'Select end month'}
+                    </span>
+                    <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#477BC4]">
+                      Last day of month
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -356,19 +395,45 @@ export default function RenewMembershipPage() {
                   <div className="flex justify-between">
                     <dt className="text-[#64748B]">New Start Date</dt>
                     <dd className="font-semibold text-[#29384C]">
-                      {preview.startDate}
+                      {formatCalendarDateIn(preview.startDate)}
                     </dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-[#64748B]">New Expiry Date</dt>
                     <dd className="font-semibold text-[#29384C]">
-                      {preview.endDate}
+                      {formatCalendarDateIn(preview.endDate)}
                     </dd>
                   </div>
+                  {preview.monthBreakdown && preview.monthBreakdown.length > 0 ? (
+                    <div className="space-y-1.5 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3">
+                      <p className="text-[11px] font-bold text-[#29384C]">
+                        Month-wise Breakdown
+                      </p>
+                      {preview.monthBreakdown.map((line) => (
+                        <div
+                          key={line.month}
+                          className="flex items-center justify-between text-[11px]"
+                        >
+                          <span className="text-[#64748B]">
+                            {line.label}{' '}
+                            {line.type === 'PARTIAL'
+                              ? `(${line.days} days × ${formatInr(preview.extraDayRatePaise ?? 2333)}/day)`
+                              : '(Full Month)'}
+                          </span>
+                          <span className="font-semibold text-[#29384C]">
+                            {formatInr(line.amountPaise)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="flex justify-between border-t border-[#E3EAF2] pt-2.5">
-                    <dt className="text-[#64748B]">Membership Fee</dt>
+                    <dt className="text-[#64748B]">Total Membership Fee</dt>
                     <dd className="font-semibold text-[#29384C]">
-                      {fmtInr(preview.baseFeePaise)}
+                      {formatInr(
+                        preview.totalMembershipFeePaise ??
+                          preview.baseFeePaise + (preview.extraChargesPaise ?? 0),
+                      )}
                     </dd>
                   </div>
                   <div className="flex justify-between">
@@ -376,7 +441,7 @@ export default function RenewMembershipPage() {
                       Existing Deposit Carried Forward
                     </dt>
                     <dd className="font-semibold text-[#15803D]">
-                      {fmtInr(preview.carryForwardAppliedPaise)}
+                      {formatInr(preview.carryForwardAppliedPaise)}
                     </dd>
                   </div>
                   {preview.depositPaise > 0 ? (
@@ -385,14 +450,14 @@ export default function RenewMembershipPage() {
                         Additional Deposit Required
                       </dt>
                       <dd className="font-semibold text-[#29384C]">
-                        {fmtInr(preview.depositPaise)}
+                        {formatInr(preview.depositPaise)}
                       </dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between border-t border-[#E3EAF2] pt-2.5 text-sm font-bold text-[#29384C]">
                     <dt>Total Payable</dt>
                     <dd className="text-[#477BC4]">
-                      {fmtInr(preview.totalPayablePaise)}
+                      {formatInr(preview.totalPayablePaise)}
                     </dd>
                   </div>
                 </dl>
@@ -400,7 +465,7 @@ export default function RenewMembershipPage() {
 
               <button
                 type="button"
-                disabled={creating || !selectedPlanId || !selectedSeatId}
+                disabled={creating || !selectedEndMonth || !selectedSeatId}
                 onClick={() => void handleInitiateRenewal()}
                 className="mt-6 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#477BC4] px-4 py-3 text-sm font-semibold text-white hover:bg-[#3A68A9] disabled:opacity-50"
               >
