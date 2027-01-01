@@ -764,7 +764,6 @@ export async function getAdminDashboardDetail(
       include: {
         user: { select: { id: true, fullName: true, studentRegId: true } },
         verifiedBy: { select: { fullName: true } },
-        receipt: { select: { receiptNumber: true } },
         booking: {
           select: {
             id: true,
@@ -850,8 +849,8 @@ export async function getAdminDashboardDetail(
         q,
         p.user.fullName,
         p.user.studentRegId,
-        p.utrReference,
-        p.receipt?.receiptNumber,
+        p.transactionRef,
+        p.receiptNumber,
         p.booking?.bookingCode,
       );
     });
@@ -863,8 +862,8 @@ export async function getAdminDashboardDetail(
       studentId: p.user.id,
       studentName: p.user.fullName,
       studentRegId: p.user.studentRegId ?? '—',
-      paymentReference: p.utrReference ?? '—',
-      receiptNumber: p.receipt?.receiptNumber ?? '—',
+      paymentReference: p.transactionRef ?? '—',
+      receiptNumber: p.receiptNumber ?? '—',
       membershipFeePaise: p.booking?.baseFeePaise ?? 0,
       extraChargesPaise: p.booking?.extraChargesPaise ?? 0,
       depositPaise: p.booking?.depositPaise ?? 0,
@@ -873,7 +872,7 @@ export async function getAdminDashboardDetail(
       paymentDate: (p.verifiedAt ?? p.createdAt).toISOString(),
       status: p.status,
       verifiedBy: p.verifiedBy?.fullName ?? '—',
-      hasReceipt: Boolean(p.receipt?.receiptNumber),
+      hasReceipt: Boolean(p.receiptNumber),
     }));
 
     const totalAmountPaise = mapped.reduce((s, r) => s + r.amountPaise, 0);
