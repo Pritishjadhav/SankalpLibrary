@@ -500,7 +500,7 @@ studentRouter.put('/profile', async (req, res) => {
           district: stripControlChars(data.district),
           state: stripControlChars(data.state),
           pinCode: data.pinCode,
-          idProofType: data.idProofType || null,
+          idProofType: data.idProofType || '',
           preparingFor: data.preparingFor,
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
