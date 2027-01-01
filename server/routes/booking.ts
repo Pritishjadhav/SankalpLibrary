@@ -74,9 +74,6 @@ function getMissingProfileFields(
   if (!kinds.has('PHOTO')) missing.push('Profile Photograph');
   if (!profile?.gender) missing.push('Personal Information');
   if (!profile?.residentialAddress) missing.push('Residential Address');
-  if (!profile?.idProofType || !kinds.has('ID_FRONT')) {
-    missing.push('Identity Verification Document');
-  }
   if (!profile?.preparingFor) missing.push('Competitive Examination Details');
   if (!profile?.highestEducation) missing.push('Educational Information');
   if (!profile?.privacyAcknowledged) missing.push('Privacy Acknowledgement');

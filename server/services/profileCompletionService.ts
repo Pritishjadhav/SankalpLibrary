@@ -1,6 +1,3 @@
-import { ID_PROOF_REQUIRES_BACK } from '../../src/schemas/studentProfileSchema';
-import type { ID_PROOF_OPTIONS } from '../../src/schemas/studentProfileSchema';
-
 export interface ProfileCompletionInput {
   fullName?: string | null;
   gender?: string | null;
@@ -19,22 +16,14 @@ export interface ProfileCompletionInput {
   highestEducation?: string | null;
   privacyAcknowledged?: boolean;
   hasPhoto: boolean;
-  hasIdFront: boolean;
-  hasIdBack: boolean;
+  hasIdFront?: boolean;
+  hasIdBack?: boolean;
 }
 
 export function calculateProfileCompletion(input: ProfileCompletionInput): {
   completionPercentage: number;
   isComplete: boolean;
 } {
-  const requiresBack =
-    input.idProofType &&
-    input.idProofType in ID_PROOF_REQUIRES_BACK
-      ? ID_PROOF_REQUIRES_BACK[
-          input.idProofType as (typeof ID_PROOF_OPTIONS)[number]
-        ]
-      : true;
-
   const checks: boolean[] = [
     Boolean(input.hasPhoto),
     Boolean(input.fullName?.trim()),
@@ -49,9 +38,6 @@ export function calculateProfileCompletion(input: ProfileCompletionInput): {
     Boolean(input.district?.trim()),
     Boolean(input.state?.trim()),
     Boolean(input.pinCode?.trim()),
-    Boolean(input.idProofType?.trim()),
-    Boolean(input.hasIdFront),
-    requiresBack ? Boolean(input.hasIdBack) : true,
     Boolean(input.preparingFor?.trim()),
     Boolean(input.highestEducation?.trim()),
     Boolean(input.privacyAcknowledged),

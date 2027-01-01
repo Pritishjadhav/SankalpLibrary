@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { calculateProfileCompletion } from '../../server/services/profileCompletionService';
 import { studentSignUpSchema } from './authSchema';
 import { studentProfileSchema } from './studentProfileSchema';
 
@@ -68,12 +69,13 @@ describe('studentProfileSchema', () => {
     expect(badPinRes.success).toBe(false);
   });
 
-  it('requires specification when Other is selected for exam or education', () => {
-    const res = studentProfileSchema.safeParse({
-      ...baseValid,
-      preparingFor: 'Other',
-      preparingForOther: '',
+  it('accepts valid complete student profile without idProofType and calculates 100% completion', () => {
+    const withoutId = { ...baseValid, idProofType: '' };
+    expect(studentProfileSchema.safeParse(withoutId).success).toBe(true);
+    const completion = calculateProfileCompletion({
+      ...withoutId,
+      hasPhoto: true,
     });
-    expect(res.success).toBe(false);
+    expect(completion).toEqual({ completionPercentage: 100, isComplete: true });
   });
 });

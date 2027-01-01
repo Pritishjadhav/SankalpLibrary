@@ -277,4 +277,34 @@ describe('StudentProfilePage popups', () => {
       screen.queryByText('Profile Saved Successfully!'),
     ).not.toBeInTheDocument();
   });
+
+  it('does not render Section D – Identity Verification Document or ID proof options', async () => {
+    apiFetchMock.mockResolvedValueOnce({
+      success: true,
+      user: {
+        id: 'stu-1',
+        studentRegId: 'SL-2026-0001',
+        fullName: 'Aarav Kulkarni',
+        email: 'aarav@example.com',
+      },
+      profile: null,
+      documents: { photo: null, idFront: null, idBack: null },
+    });
+
+    render(
+      <MemoryRouter>
+        <StudentProfilePage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText(/Section A – Profile Photograph/i);
+    expect(
+      screen.queryByText(/Identity Verification Document/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select ID Proof/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Aadhaar Card/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Section D – Competitive Examination Preparation/i),
+    ).toBeInTheDocument();
+  });
 });

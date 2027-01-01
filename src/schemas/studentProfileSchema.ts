@@ -129,13 +129,7 @@ export const studentProfileSchema = z
       .trim()
       .regex(/^[1-9]\d{5}$/, 'Please enter a valid 6-digit Indian PIN code.'),
 
-    idProofType: z
-      .string()
-      .min(1, 'Please select an identity verification document.')
-      .refine(
-        (v) => (ID_PROOF_OPTIONS as readonly string[]).includes(v),
-        'Please select a valid ID proof option.',
-      ),
+    idProofType: z.string().trim().optional().or(z.literal('')),
 
     preparingFor: z
       .string()

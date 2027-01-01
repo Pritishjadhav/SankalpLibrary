@@ -2,8 +2,6 @@ import { Router } from 'express';
 import multer from 'multer';
 import { normalizeIndianMobile } from '../../src/schemas/enquirySchema';
 import {
-  ID_PROOF_OPTIONS,
-  ID_PROOF_REQUIRES_BACK,
   studentProfileSchema,
 } from '../../src/schemas/studentProfileSchema';
 import { prisma } from '../db/prisma';
@@ -143,7 +141,14 @@ studentRouter.get('/profile', async (req, res) => {
 studentRouter.post('/upload', upload.single('file'), async (req, res) => {
   try {
     const kindRaw = String(req.body?.kind || '').toUpperCase();
-    if (kindRaw !== 'PHOTO' && kindRaw !== 'ID_FRONT' && kindRaw !== 'ID_BACK') {
+    if (kindRaw === 'ID_FRONT' || kindRaw === 'ID_BACK') {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Identity verification document uploads are disabled and no longer required.',
+      });
+    }
+    if (kindRaw !== 'PHOTO') {
       return res.status(400).json({
         success: false,
         message: 'Invalid document kind.',
@@ -406,26 +411,6 @@ studentRouter.put('/profile', async (req, res) => {
       });
     }
 
-    if (!kinds.has('ID_FRONT')) {
-      return res.status(400).json({
-        success: false,
-        message:
-          'Please upload the front side of your selected identity document.',
-      });
-    }
-
-    const requiresBack =
-      ID_PROOF_REQUIRES_BACK[
-        data.idProofType as (typeof ID_PROOF_OPTIONS)[number]
-      ] ?? true;
-
-    if (requiresBack && !kinds.has('ID_BACK')) {
-      return res.status(400).json({
-        success: false,
-        message: `Please upload the back side of your ${data.idProofType}.`,
-      });
-    }
-
     // Check duplicate email if email is being updated
     if (data.email !== req.authUser!.email) {
       const emailOwner = await prisma.user.findFirst({
@@ -479,7 +464,7 @@ studentRouter.put('/profile', async (req, res) => {
           district: stripControlChars(data.district),
           state: stripControlChars(data.state),
           pinCode: data.pinCode,
-          idProofType: data.idProofType,
+          ...(data.idProofType ? { idProofType: data.idProofType } : {}),
           preparingFor: data.preparingFor,
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
@@ -515,7 +500,7 @@ studentRouter.put('/profile', async (req, res) => {
           district: stripControlChars(data.district),
           state: stripControlChars(data.state),
           pinCode: data.pinCode,
-          idProofType: data.idProofType,
+          idProofType: data.idProofType || null,
           preparingFor: data.preparingFor,
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
@@ -536,11 +521,6 @@ studentRouter.put('/profile', async (req, res) => {
           completionPercentage,
           isComplete,
         },
-      });
-
-      await tx.studentDocument.updateMany({
-        where: { userId, kind: { in: ['ID_FRONT', 'ID_BACK'] } },
-        data: { idProofType: data.idProofType },
       });
     });
 
