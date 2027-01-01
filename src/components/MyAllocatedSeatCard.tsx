@@ -41,6 +41,11 @@ export interface AllocatedBookingRecord {
   confirmedAt: string | null;
   bookingStatus: string;
   paymentStatus: string;
+  admissionType?: string;
+  depositVerificationStatus?: string;
+  depositPaise?: number;
+  paidPaise?: number;
+  totalPayablePaise?: number;
   cancellationRequests?: CancellationRequestItem[];
   hall: {
     id: string;
@@ -442,6 +447,40 @@ export function MyAllocatedSeatCard({
                 </span>
               ) : null}
             </div>
+          </div>
+        ) : null}
+
+        {/* Refundable Deposit Status (Pending vs Exempted) */}
+        {booking.depositVerificationStatus === 'REJECTED' &&
+        (booking.depositPaise ?? 0) > 0 &&
+        (booking.paidPaise ?? 0) < (booking.totalPayablePaise ?? 0) ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]">
+            <div>
+              <p className="font-bold">Refundable Deposit Status: Pending</p>
+              <p className="mt-0.5">
+                Outstanding Refundable Deposit:{' '}
+                <strong>
+                  ₹
+                  {(
+                    Math.max(
+                      booking.depositPaise ?? 0,
+                      (booking.totalPayablePaise ?? 0) - (booking.paidPaise ?? 0),
+                    ) / 100
+                  ).toLocaleString('en-IN')}
+                </strong>
+              </p>
+            </div>
+            <Link
+              to={`/student/bookings?payDeposit=${booking.id}`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#D97706] px-4 py-2 text-xs font-semibold text-white hover:bg-[#B45309]"
+            >
+              Pay Deposit
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        ) : booking.depositVerificationStatus === 'EXEMPTED' ? (
+          <div className="mt-4 rounded-xl border border-[#BBF7D0] bg-[#ECFDF5] px-4 py-2.5 text-xs font-medium text-[#15803D]">
+            Refundable Deposit Status: <strong>Exempted (Not Required)</strong>
           </div>
         ) : null}
 

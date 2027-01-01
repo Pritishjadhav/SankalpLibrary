@@ -482,8 +482,9 @@ bookingRouter.post('/preview', async (req, res) => {
       });
     }
 
-    const depositVerificationStatus =
-      admissionType === 'OLD_ADMISSION'
+    const depositVerificationStatus = pricing.isDepositExempted
+      ? 'EXEMPTED'
+      : admissionType === 'OLD_ADMISSION'
         ? pricing.heldDepositPaise > 0
           ? 'VERIFIED'
           : 'PENDING'
@@ -651,8 +652,9 @@ bookingRouter.post('/hold', async (req, res) => {
       studentId: userId,
     });
 
-    const depositVerificationStatus =
-      admissionType === 'OLD_ADMISSION'
+    const depositVerificationStatus = pricing.isDepositExempted
+      ? 'EXEMPTED'
+      : admissionType === 'OLD_ADMISSION'
         ? pricing.heldDepositPaise > 0
           ? 'VERIFIED'
           : 'PENDING'

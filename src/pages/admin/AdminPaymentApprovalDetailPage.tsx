@@ -369,6 +369,19 @@ export default function AdminPaymentApprovalDetailPage() {
                 <div className="mt-5">
                   <OfflineDepositVerificationCard
                     bookingId={payment.booking.id}
+                    bookingCode={payment.booking.bookingCode}
+                    bookingStatus={payment.booking.bookingStatus}
+                    studentName={payment.user.fullName}
+                    studentRegId={payment.user.studentRegId}
+                    hallName={payment.booking.hall.name}
+                    cabinNumber={payment.booking.seat.seatNumber}
+                    planName={payment.booking.plan.name}
+                    startDate={payment.booking.startDate}
+                    endDate={payment.booking.endDate}
+                    membershipAmountPaise={
+                      payment.booking.baseFeePaise +
+                      (payment.booking.extraChargesPaise ?? 0)
+                    }
                     admissionType={payment.booking.admissionType}
                     depositVerificationStatus={
                       payment.booking.depositVerificationStatus

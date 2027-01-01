@@ -40,22 +40,29 @@ export async function resolvePlanPricing(params: {
   admissionType?: 'OLD_ADMISSION' | 'NEW_ADMISSION';
   studentId?: string;
 }) {
-  const [plan, settings, pricings, heldDepositAgg] = await Promise.all([
-    prisma.membershipPlan.findUnique({ where: { id: params.planId } }),
-    prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
-    prisma.planPricing.findMany({
-      where: {
-        planId: params.planId,
-        isActive: true,
-      },
-    }),
-    params.studentId
-      ? prisma.depositTransaction.aggregate({
-          where: { userId: params.studentId, status: 'COLLECTED' },
-          _sum: { amountPaise: true },
-        })
-      : Promise.resolve({ _sum: { amountPaise: 0 } }),
-  ]);
+  const [plan, settings, pricings, heldDepositAgg, studentUser] =
+    await Promise.all([
+      prisma.membershipPlan.findUnique({ where: { id: params.planId } }),
+      prisma.paymentSettings.findUnique({ where: { id: 'default' } }),
+      prisma.planPricing.findMany({
+        where: {
+          planId: params.planId,
+          isActive: true,
+        },
+      }),
+      params.studentId
+        ? prisma.depositTransaction.aggregate({
+            where: { userId: params.studentId, status: 'COLLECTED' },
+            _sum: { amountPaise: true },
+          })
+        : Promise.resolve({ _sum: { amountPaise: 0 } }),
+      params.studentId
+        ? prisma.user.findUnique({
+            where: { id: params.studentId },
+            select: { depositExempted: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
   if (!plan || !plan.isActive) {
     throw new Error('Selected membership plan is not active.');
@@ -88,8 +95,9 @@ export async function resolvePlanPricing(params: {
         : (settings?.globalDepositPaise ?? 0);
 
   const heldDepositPaise = heldDepositAgg._sum.amountPaise ?? 0;
+  const isDepositExempted = Boolean(studentUser?.depositExempted);
   const effectiveCarryForward =
-    params.admissionType === 'OLD_ADMISSION'
+    params.admissionType === 'OLD_ADMISSION' || isDepositExempted
       ? rawDepositPaise
       : Math.min(
           rawDepositPaise,
@@ -100,7 +108,7 @@ export async function resolvePlanPricing(params: {
           ),
         );
   const depositPaise =
-    params.admissionType === 'OLD_ADMISSION'
+    params.admissionType === 'OLD_ADMISSION' || isDepositExempted
       ? 0
       : Math.max(0, rawDepositPaise - effectiveCarryForward);
   const discountPaise = Math.min(baseFeePaise, Math.max(0, plan.discountPaise));
@@ -115,8 +123,11 @@ export async function resolvePlanPricing(params: {
     depositPaise,
     rawDepositPaise,
     heldDepositPaise,
+    isDepositExempted,
     carryForwardAppliedPaise:
-      params.admissionType === 'OLD_ADMISSION' ? 0 : effectiveCarryForward,
+      params.admissionType === 'OLD_ADMISSION' || isDepositExempted
+        ? 0
+        : effectiveCarryForward,
     discountPaise,
     totalPayablePaise,
     settings,

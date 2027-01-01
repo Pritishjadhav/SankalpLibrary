@@ -122,6 +122,7 @@ enum DepositVerificationStatus {
   PENDING
   VERIFIED
   REJECTED
+  EXEMPTED
 }
 
 model User {
@@ -137,11 +138,15 @@ model User {
   deletedById         String?
   deletionReason      String?
   mustChangePassword  Boolean              @default(false)
-  lastLoginAt         DateTime?
-  createdById         String?
-  createdBy           User?                @relation("CreatedAdmins", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAdmins       User[]               @relation("CreatedAdmins")
-  createdAt           DateTime             @default(now())
+  lastLoginAt          DateTime?
+  createdById          String?
+  createdBy            User?                @relation("CreatedAdmins", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAdmins        User[]               @relation("CreatedAdmins")
+  depositExempted      Boolean              @default(false)
+  depositExemptedAt    DateTime?
+  depositExemptedById  String?
+  depositExemptionNote String?
+  createdAt            DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
 
   studentProfile      StudentProfile?

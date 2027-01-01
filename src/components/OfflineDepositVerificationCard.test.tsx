@@ -52,9 +52,6 @@ describe('OfflineDepositVerificationCard', () => {
     expect(
       screen.getByRole('button', { name: /Deposit Not Paid/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /Confirm Deposit Already Paid/i }),
-    ).not.toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole('button', { name: /Deposit Already Paid/i }),
@@ -73,5 +70,127 @@ describe('OfflineDepositVerificationCard', () => {
       );
     });
     expect(onUpdated).toHaveBeenCalled();
+  });
+
+  it('supports ₹0 exemption with Inform Student and Confirm Seat modal', async () => {
+    apiFetchMock.mockResolvedValue({
+      success: true,
+      message: 'Student has been notified successfully.',
+    });
+    const onUpdated = vi.fn();
+
+    render(
+      <OfflineDepositVerificationCard
+        bookingId="bk-zero"
+        bookingCode="SLB-2027-0009"
+        studentName="Riya Kulkarni"
+        studentRegId="SL-2027-0009"
+        hallName="Hall 01"
+        cabinNumber="05"
+        planName="1 Month Plan"
+        startDate="2027-01-01"
+        endDate="2027-01-31"
+        membershipAmountPaise={70000}
+        admissionType="OLD_ADMISSION"
+        depositVerificationStatus="PENDING"
+        configuredDepositPaise={100000}
+        onUpdated={onUpdated}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Deposit Not Paid/i }));
+    const amountInput = screen.getByLabelText('Required Deposit Amount (₹)');
+    fireEvent.change(amountInput, { target: { value: '0' } });
+
+    expect(
+      screen.getByText(
+        'Refundable deposit exempted. No additional deposit payment is required.',
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Inform Student/i }));
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/admin/ops/bookings/bk-zero/verify-deposit',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"status":"EXEMPTED","amountPaise":0'),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm Seat$/i }));
+    expect(
+      await screen.findByText(
+        /The refundable deposit has been set to ₹0\. Do you want to confirm the seat without collecting a refundable deposit\?/i,
+      ),
+    ).toBeInTheDocument();
+
+    const confirmButtons = screen.getAllByRole('button', {
+      name: /^Confirm Seat$/i,
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/admin/ops/bookings/bk-zero/confirm-seat',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"amountPaise":0'),
+        }),
+      );
+    });
+  });
+
+  it('supports custom ₹500 deposit amount and Confirm Seat modal with pending warning', async () => {
+    apiFetchMock.mockResolvedValue({
+      success: true,
+      message: 'Seat confirmed!',
+    });
+
+    render(
+      <OfflineDepositVerificationCard
+        bookingId="bk-500"
+        bookingCode="SLB-2027-0010"
+        studentName="Aarav Kulkarni"
+        admissionType="OLD_ADMISSION"
+        depositVerificationStatus="PENDING"
+        configuredDepositPaise={100000}
+        onUpdated={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Deposit Not Paid/i }));
+    fireEvent.change(screen.getByLabelText('Required Deposit Amount (₹)'), {
+      target: { value: '500' },
+    });
+
+    expect(
+      screen.getByText(
+        'The seat can be confirmed while the refundable deposit remains pending.',
+      ),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm Seat$/i }));
+    expect(
+      await screen.findByText(
+        /The student's refundable deposit is still unpaid\. Do you want to confirm the seat and allow the student to pay the deposit later\?/i,
+      ),
+    ).toBeInTheDocument();
+
+    const confirmButtons = screen.getAllByRole('button', {
+      name: /^Confirm Seat$/i,
+    });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        '/api/admin/ops/bookings/bk-500/confirm-seat',
+        expect.objectContaining({
+          method: 'POST',
+          body: expect.stringContaining('"amountPaise":50000'),
+        }),
+      );
+    });
   });
 });

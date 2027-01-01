@@ -2837,10 +2837,15 @@ adminOpsRouter.get(
 );
 
 const verifyDepositSchema = z.object({
-  status: z.enum(['VERIFIED', 'REJECTED']),
+  status: z.enum(['VERIFIED', 'REJECTED', 'EXEMPTED']),
   amountPaise: z.number().int().min(0).optional(),
   paymentDate: z.string().optional(),
   paymentMethod: z.enum(['CASH', 'UPI_QR', 'BANK_TRANSFER', 'OTHER']).optional(),
+  remarks: z.string().trim().max(400).optional(),
+});
+
+const confirmSeatWithDepositSchema = z.object({
+  amountPaise: z.number().int().min(0),
   remarks: z.string().trim().max(400).optional(),
 });
 
@@ -2969,45 +2974,66 @@ adminOpsRouter.post(
         });
       }
 
-      // REJECTED: request outstanding refundable deposit from student
+      // REJECTED or EXEMPTED: Inform Student without auto-confirming or cancelling
       const settings = await prisma.paymentSettings.findUnique({
         where: { id: 'default' },
       });
+      const fallbackDepositPaise =
+        booking.plan.depositPaise > 0
+          ? booking.plan.depositPaise
+          : (settings?.globalDepositPaise ?? 0);
       const requiredDepositPaise =
-        amountPaise && amountPaise > 0
+        typeof amountPaise === 'number' && amountPaise >= 0
           ? amountPaise
-          : booking.plan.depositPaise > 0
-            ? booking.plan.depositPaise
-            : (settings?.globalDepositPaise ?? 0);
+          : fallbackDepositPaise;
+
+      const isExempted = status === 'EXEMPTED' || requiredDepositPaise === 0;
+      const effectiveDepositPaise = isExempted ? 0 : requiredDepositPaise;
+      const nextVerificationStatus = isExempted ? 'EXEMPTED' : 'REJECTED';
 
       await prisma.$transaction([
         prisma.booking.update({
           where: { id: booking.id },
           data: {
-            depositVerificationStatus: 'REJECTED',
+            depositVerificationStatus: nextVerificationStatus,
             depositVerifiedAt: now,
             depositVerifiedById: req.authUser!.id,
             depositVerificationNote: remarks ?? null,
-            depositPaise: requiredDepositPaise,
+            depositPaise: effectiveDepositPaise,
             totalPayablePaise: Math.max(
               0,
               booking.baseFeePaise +
                 booking.extraChargesPaise +
-                requiredDepositPaise -
+                effectiveDepositPaise -
                 booking.discountPaise,
             ),
           },
+        }),
+        prisma.user.update({
+          where: { id: booking.studentId },
+          data: isExempted
+            ? {
+                depositExempted: true,
+                depositExemptedAt: now,
+                depositExemptedById: req.authUser!.id,
+                depositExemptionNote: remarks ?? null,
+              }
+            : {
+                depositExempted: false,
+              },
         }),
         prisma.auditLog.create({
           data: {
             actorUserId: req.authUser!.id,
             targetUserId: booking.studentId,
-            action: 'ADMIN_OFFLINE_DEPOSIT_REJECTED',
+            action: isExempted
+              ? 'ADMIN_DEPOSIT_EXEMPTED'
+              : 'ADMIN_OFFLINE_DEPOSIT_REJECTED',
             resourceType: 'Booking',
             resourceId: booking.id,
             metadata: {
               bookingCode: booking.bookingCode,
-              requiredDepositPaise,
+              requiredDepositPaise: effectiveDepositPaise,
               remarks: remarks ?? null,
             },
           },
@@ -3016,18 +3042,21 @@ adminOpsRouter.post(
 
       await createNotification({
         userId: booking.studentId,
-        title: 'Refundable Deposit Payment Required',
-        message: `Your previous offline deposit could not be verified for ${booking.bookingCode}. Please pay the refundable deposit of ₹${(requiredDepositPaise / 100).toLocaleString('en-IN')}${remarks ? `. Note: ${remarks}` : '.'}`,
-        type: 'ADDITIONAL_INFO_REQUIRED',
+        title: isExempted
+          ? 'Refundable Deposit Exempted'
+          : 'Refundable Deposit Payment Required',
+        message: isExempted
+          ? `No refundable deposit payment is required for ${booking.bookingCode}${remarks ? `. Note: ${remarks}` : '.'}`
+          : `Your previous offline deposit could not be verified for ${booking.bookingCode}. Please pay the refundable deposit of ₹${(effectiveDepositPaise / 100).toLocaleString('en-IN')}${remarks ? `. Note: ${remarks}` : '.'}`,
+        type: isExempted ? 'PAYMENT_VERIFIED' : 'ADDITIONAL_INFO_REQUIRED',
         linkUrl: '/student/bookings',
         bookingId: booking.id,
-        eventKey: `deposit-rejected:${booking.id}:${now.getTime()}`,
+        eventKey: `${isExempted ? 'deposit-exempted' : 'deposit-rejected'}:${booking.id}:${now.getTime()}`,
       });
 
       return res.json({
         success: true,
-        message:
-          'Offline deposit marked as unverified and student notified of the required deposit.',
+        message: 'Student has been notified successfully.',
       });
     } catch (err) {
       console.error('[Admin Verify Deposit] Error:', err);
@@ -3035,6 +3064,250 @@ adminOpsRouter.post(
         success: false,
         message: 'Failed to update deposit verification.',
       });
+    }
+  },
+);
+
+adminOpsRouter.post(
+  '/bookings/:bookingId/confirm-seat',
+  async (req: Request, res: Response) => {
+    try {
+      if (
+        !(await hasAdminPermission(req, 'verifyPayments')) &&
+        !(await hasAdminPermission(req, 'manageBookings'))
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: 'Missing permission to confirm seat bookings.',
+        });
+      }
+
+      const parsed = confirmSeatWithDepositSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please enter a valid refundable deposit amount (₹0 or greater).',
+        });
+      }
+
+      const { amountPaise, remarks } = parsed.data;
+      const bookingId = String(req.params.bookingId);
+      const booking = await prisma.booking.findUnique({
+        where: { id: bookingId },
+        include: {
+          hall: { select: { name: true } },
+          seat: { select: { seatNumber: true } },
+          membership: { select: { id: true } },
+          payments: {
+            where: { deletedAt: null },
+            orderBy: { createdAt: 'desc' },
+          },
+        },
+      });
+
+      if (!booking) {
+        return res
+          .status(404)
+          .json({ success: false, message: 'Booking not found.' });
+      }
+      if (booking.bookingStatus === 'CONFIRMED' && booking.membership) {
+        return res.status(409).json({
+          success: false,
+          message: 'This seat booking is already confirmed.',
+        });
+      }
+
+      const requiredMembershipPaise = Math.max(
+        0,
+        booking.baseFeePaise + booking.extraChargesPaise - booking.discountPaise,
+      );
+      const verifiedPayments = booking.payments.filter(
+        (p) => p.status === 'VERIFIED',
+      );
+      const alreadyVerifiedPaise = verifiedPayments.reduce(
+        (sum, p) => sum + p.amountPaise,
+        0,
+      );
+      const pendingPayment = booking.payments.find((p) =>
+        ['PROOF_SUBMITTED', 'UNDER_VERIFICATION', 'PARTIALLY_PAID'].includes(
+          p.status,
+        ),
+      );
+      const totalAvailablePaise =
+        alreadyVerifiedPaise + (pendingPayment?.amountPaise ?? 0);
+
+      if (totalAvailablePaise < requiredMembershipPaise) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Membership fee and applicable extra-day charges must be paid and verified before confirming the seat.',
+        });
+      }
+
+      const isExempted = amountPaise === 0;
+      const now = new Date();
+      const todayIso = getKolkataTodayIso();
+      const todayDate = parseCalendarDate(todayIso);
+      const membershipStatus =
+        booking.startDate > todayDate ? 'UPCOMING' : 'ACTIVE';
+
+      await prisma.$transaction(async (tx) => {
+        await lockAndVerifySeatAvailability(tx, {
+          seatId: booking.seatId,
+          hallId: booking.hallId,
+          timeSlotId: booking.timeSlotId,
+          startDate: booking.startDate,
+          endDate: booking.endDate,
+          excludeBookingId: booking.id,
+        });
+
+        let finalPaidPaise = alreadyVerifiedPaise;
+        if (pendingPayment && alreadyVerifiedPaise < requiredMembershipPaise) {
+          const recNo =
+            pendingPayment.receiptNumber || (await generateReceiptNumber(tx));
+          const claimed = await tx.payment.updateMany({
+            where: {
+              id: pendingPayment.id,
+              status: { not: 'VERIFIED' },
+              deletedAt: null,
+            },
+            data: {
+              status: 'VERIFIED',
+              receiptNumber: recNo,
+              verifiedById: req.authUser!.id,
+              verifiedAt: now,
+              remarks: remarks ?? pendingPayment.remarks ?? null,
+            },
+          });
+          if (claimed.count === 0) {
+            throw new Error('Payment was already verified concurrently.');
+          }
+          finalPaidPaise += pendingPayment.amountPaise;
+        }
+
+        const finalTotalPayablePaise = requiredMembershipPaise + amountPaise;
+        const nextDepositStatus = isExempted ? 'EXEMPTED' : 'REJECTED';
+        const nextPaymentStatus =
+          finalPaidPaise >= finalTotalPayablePaise ? 'VERIFIED' : 'PARTIALLY_PAID';
+
+        await tx.booking.update({
+          where: { id: booking.id },
+          data: {
+            bookingStatus: 'CONFIRMED',
+            paymentStatus: nextPaymentStatus,
+            paidPaise: finalPaidPaise,
+            depositPaise: amountPaise,
+            totalPayablePaise: finalTotalPayablePaise,
+            depositVerificationStatus: nextDepositStatus,
+            depositVerifiedAt: now,
+            depositVerifiedById: req.authUser!.id,
+            depositVerificationNote: remarks ?? null,
+            confirmedAt: booking.confirmedAt ?? now,
+            adminRemarks: remarks ?? booking.adminRemarks ?? null,
+          },
+        });
+
+        await tx.user.update({
+          where: { id: booking.studentId },
+          data: isExempted
+            ? {
+                depositExempted: true,
+                depositExemptedAt: now,
+                depositExemptedById: req.authUser!.id,
+                depositExemptionNote: remarks ?? null,
+              }
+            : {
+                depositExempted: false,
+              },
+        });
+
+        await tx.seatReservation.updateMany({
+          where: { bookingId: booking.id, status: 'ACTIVE' },
+          data: { kind: 'CONFIRMED', expiresAt: null },
+        });
+
+        const existingMembership = await tx.membership.findUnique({
+          where: { bookingId: booking.id },
+        });
+        if (!existingMembership) {
+          await tx.membership.create({
+            data: {
+              userId: booking.studentId,
+              bookingId: booking.id,
+              hallId: booking.hallId,
+              seatId: booking.seatId,
+              timeSlotId: booking.timeSlotId,
+              planId: booking.planId,
+              startDate: booking.startDate,
+              endDate: booking.endDate,
+              depositPaise: amountPaise,
+              depositCarriedForward: false,
+              status: membershipStatus,
+            },
+          });
+        }
+
+        const existingTicket = await tx.bookingTicket.findUnique({
+          where: { bookingId: booking.id },
+        });
+        if (!existingTicket) {
+          const ticketNumber = `SLT-${booking.bookingCode.replace('SLB-', '')}`;
+          await tx.bookingTicket.create({
+            data: {
+              ticketNumber,
+              bookingId: booking.id,
+              qrPayload: crypto
+                .createHash('sha256')
+                .update(
+                  `${ticketNumber}:${booking.bookingCode}:${booking.studentId}`,
+                )
+                .digest('hex')
+                .slice(0, 24),
+            },
+          });
+        }
+
+        await tx.auditLog.create({
+          data: {
+            actorUserId: req.authUser!.id,
+            targetUserId: booking.studentId,
+            action: isExempted
+              ? 'ADMIN_CONFIRM_SEAT_EXEMPT_DEPOSIT'
+              : 'ADMIN_CONFIRM_SEAT_PENDING_DEPOSIT',
+            resourceType: 'Booking',
+            resourceId: booking.id,
+            metadata: {
+              bookingCode: booking.bookingCode,
+              depositAmountPaise: amountPaise,
+              finalPaidPaise,
+              remarks: remarks ?? null,
+            },
+          },
+        });
+      });
+
+      await createNotification({
+        userId: booking.studentId,
+        title: 'Seat Confirmed',
+        message: isExempted
+          ? `Your seat ${booking.seat.seatNumber} in ${booking.hall.name} (${booking.bookingCode}) is confirmed! No refundable deposit payment is required.`
+          : `Your seat ${booking.seat.seatNumber} in ${booking.hall.name} (${booking.bookingCode}) is confirmed! Your refundable deposit of ₹${(amountPaise / 100).toLocaleString('en-IN')} remains pending and can be paid from your dashboard.`,
+        type: 'BOOKING_CONFIRMED',
+        linkUrl: '/student/dashboard',
+        bookingId: booking.id,
+        eventKey: `seat-confirmed-flexible-deposit:${booking.id}`,
+      });
+
+      return res.json({
+        success: true,
+        message: isExempted
+          ? 'Seat confirmed with ₹0 exempted refundable deposit.'
+          : `Seat confirmed! Outstanding deposit of ₹${(amountPaise / 100).toLocaleString('en-IN')} remains pending for later payment.`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to confirm seat.';
+      return res.status(409).json({ success: false, message: msg });
     }
   },
 );

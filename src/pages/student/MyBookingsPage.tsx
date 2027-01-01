@@ -7,7 +7,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { CancellationRequestItem } from '../../components/MyAllocatedSeatCard';
 import {
   RequestCancellationModal,
@@ -45,11 +45,14 @@ function formatInr(paise: number): string {
 
 export default function MyBookingsPage() {
   const { notifications } = useNotifications();
+  const [searchParams] = useSearchParams();
   const [bookings, setBookings] = useState<StudentBookingItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState('');
-  const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [uploadingId, setUploadingId] = useState<string | null>(
+    searchParams.get('payDeposit'),
+  );
   const [utrInput, setUtrInput] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -292,7 +295,9 @@ export default function MyBookingsPage() {
                           className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#477BC4] bg-[#F4F8FF] px-3.5 py-2 text-xs font-semibold text-[#477BC4]"
                         >
                           <Upload className="h-3.5 w-3.5" />
-                          Upload Payment Proof
+                          {needsOutstandingDeposit
+                            ? `Pay Deposit (${formatInr(outstandingDepositPaise)})`
+                            : 'Upload Payment Proof'}
                         </button>
                       ) : null}
 

@@ -14,6 +14,7 @@ interface BookingDetail {
   startDate: string;
   endDate: string;
   baseFeePaise: number;
+  extraChargesPaise?: number;
   depositPaise: number;
   discountPaise: number;
   totalPayablePaise: number;
@@ -164,6 +165,18 @@ export default function AdminBookingDetailPage() {
               <div className="mt-4">
                 <OfflineDepositVerificationCard
                   bookingId={booking.id}
+                  bookingCode={booking.bookingCode}
+                  bookingStatus={booking.bookingStatus}
+                  studentName={booking.student.fullName}
+                  studentRegId={booking.student.studentRegId}
+                  hallName={booking.hall.name}
+                  cabinNumber={booking.seat.seatNumber}
+                  planName={booking.plan.name}
+                  startDate={booking.startDate}
+                  endDate={booking.endDate}
+                  membershipAmountPaise={
+                    booking.baseFeePaise + (booking.extraChargesPaise ?? 0)
+                  }
                   admissionType={booking.admissionType}
                   depositVerificationStatus={booking.depositVerificationStatus}
                   verifiedDepositPaise={booking.verifiedDepositPaise}
