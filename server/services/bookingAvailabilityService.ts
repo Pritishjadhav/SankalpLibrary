@@ -572,8 +572,9 @@ export async function ensureConfirmedSeatReservation(
   });
   if (updatedActive.count > 0) return;
 
-  const existing = await tx.seatReservation.findUnique({
+  const existing = await tx.seatReservation.findFirst({
     where: { bookingId: booking.id },
+    orderBy: { createdAt: 'desc' },
   });
   if (existing) {
     await tx.seatReservation.update({
