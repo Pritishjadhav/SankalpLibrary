@@ -137,4 +137,33 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
     createObjectUrlSpy.mockRestore();
     revokeObjectUrlSpy.mockRestore();
   });
+
+  it('displays Upload Receipt and Take Photo options for Cash Payment and opens camera capture modal', async () => {
+    render(
+      <PaymentSubmissionPanel
+        bookingId="bk-cash"
+        bookingCode="SB-2027-0004"
+        totalPayablePaise={70000}
+        breakdown={{
+          baseFeePaise: 70000,
+          depositPaise: 0,
+        }}
+        upiId="sankalp@upi"
+        recipientName="Sankalp Abhyasika"
+        qrUrl={null}
+        onSuccess={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Cash Payment/i }));
+
+    expect(screen.getByText('Upload Receipt')).toBeInTheDocument();
+    const takePhotoBtn = screen.getByRole('button', { name: /Take Photo/i });
+    expect(takePhotoBtn).toBeInTheDocument();
+
+    fireEvent.click(takePhotoBtn);
+    expect(
+      await screen.findByText('Take Photo of Cash Receipt'),
+    ).toBeInTheDocument();
+  });
 });

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Banknote,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
@@ -13,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { CameraCaptureModal } from './CameraCaptureModal';
 import { apiFetch } from '../services/apiClient';
 
 export interface PaymentBreakdown {
@@ -68,6 +70,7 @@ export function PaymentSubmissionPanel({
   );
   const [remarks, setRemarks] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [downloadingQr, setDownloadingQr] = useState(false);
@@ -580,16 +583,42 @@ export function PaymentSubmissionPanel({
           </label>
 
           {!file ? (
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#477BC4]/50 bg-[#F4F8FF]/60 px-4 py-5 text-xs font-medium text-[#477BC4] hover:bg-[#E4EDFA]/50">
-              <Upload className="h-4 w-4" />
-              <span>Click to choose receipt / proof file</span>
-              <input
-                type="file"
-                accept=".jpg,.jpeg,.png,.webp,.pdf"
-                className="sr-only"
-                onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
-              />
-            </label>
+            method === 'CASH' ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#477BC4]/50 bg-[#F4F8FF]/60 px-4 py-5 text-xs font-semibold text-[#477BC4] transition-colors hover:bg-[#E4EDFA]/60">
+                  <Upload className="h-4 w-4 shrink-0" />
+                  <span>Upload Receipt</span>
+                  <input
+                    type="file"
+                    accept=".jpg,.jpeg,.png,.webp,.pdf"
+                    className="sr-only"
+                    onChange={(e) =>
+                      handleFilePick(e.target.files?.[0] ?? null)
+                    }
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setCameraOpen(true)}
+                  className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#059669]/50 bg-[#ECFDF5]/60 px-4 py-5 text-xs font-semibold text-[#059669] transition-colors hover:bg-[#DCFCE7]/70"
+                >
+                  <Camera className="h-4 w-4 shrink-0" />
+                  <span>Take Photo</span>
+                </button>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#477BC4]/50 bg-[#F4F8FF]/60 px-4 py-5 text-xs font-medium text-[#477BC4] hover:bg-[#E4EDFA]/50">
+                <Upload className="h-4 w-4" />
+                <span>Click to choose receipt / proof file</span>
+                <input
+                  type="file"
+                  accept=".jpg,.jpeg,.png,.webp,.pdf"
+                  className="sr-only"
+                  onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            )
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3">
               <div className="flex items-center gap-3">
@@ -612,7 +641,7 @@ export function PaymentSubmissionPanel({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E3EAF2] bg-white px-3 py-1.5 font-semibold text-[#477BC4] hover:bg-[#F4F8FF]">
                   <RefreshCw className="h-3.5 w-3.5" />
                   Replace
@@ -623,6 +652,16 @@ export function PaymentSubmissionPanel({
                     onChange={(e) => handleFilePick(e.target.files?.[0] ?? null)}
                   />
                 </label>
+                {method === 'CASH' ? (
+                  <button
+                    type="button"
+                    onClick={() => setCameraOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#A7F3D0] bg-[#ECFDF5] px-3 py-1.5 font-semibold text-[#059669] hover:bg-[#DCFCE7]"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    Retake Photo
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => setFile(null)}
@@ -666,6 +705,11 @@ export function PaymentSubmissionPanel({
           {submitLabel}
         </button>
       </form>
+      <CameraCaptureModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onConfirm={(captured) => handleFilePick(captured)}
+      />
     </div>
   );
 }
