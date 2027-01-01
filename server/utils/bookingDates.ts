@@ -99,3 +99,70 @@ export function doTimeSlotsOverlap(
   const bEnd = toMinutes(slotB.endTime);
   return aStart < bEnd && bStart < aEnd;
 }
+
+export function getKolkataDayBounds(isoDate: string): {
+  dayDate: Date;
+  weekAhead: Date;
+} {
+  const dayDate = parseCalendarDate(isoDate);
+  const weekAhead = new Date(dayDate.getTime() + 7 * 24 * 60 * 60 * 1000);
+  return { dayDate, weekAhead };
+}
+
+export function resolveKolkataDateRange(
+  preset: string,
+  todayIso: string,
+  customFrom?: string,
+  customTo?: string,
+): { startUtc: Date; endUtc: Date; fromIso: string; toIso: string } {
+  const [y, m, d] = todayIso.split('-').map(Number);
+  const todayMidnight = new Date(Date.UTC(y, m - 1, d));
+
+  const formatIso = (dt: Date) => dt.toISOString().slice(0, 10);
+  const toIstStart = (iso: string) => new Date(`${iso}T00:00:00+05:30`);
+  const toIstEnd = (iso: string) => new Date(`${iso}T23:59:59.999+05:30`);
+
+  let fromIso = `${todayIso.slice(0, 7)}-01`;
+  let toIso = todayIso;
+
+  if (preset === 'today') {
+    fromIso = todayIso;
+    toIso = todayIso;
+  } else if (preset === 'yesterday') {
+    const yest = new Date(todayMidnight.getTime() - 24 * 60 * 60 * 1000);
+    fromIso = formatIso(yest);
+    toIso = fromIso;
+  } else if (preset === 'this_week') {
+    const dayOfWeek = todayMidnight.getUTCDay();
+    const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const mon = new Date(
+      todayMidnight.getTime() - diffToMon * 24 * 60 * 60 * 1000,
+    );
+    fromIso = formatIso(mon);
+    toIso = todayIso;
+  } else if (preset === 'last_month') {
+    const firstPrev = new Date(Date.UTC(y, m - 2, 1));
+    const lastPrev = new Date(Date.UTC(y, m - 1, 0));
+    fromIso = formatIso(firstPrev);
+    toIso = formatIso(lastPrev);
+  } else if (preset === 'this_year') {
+    fromIso = `${y}-01-01`;
+    toIso = todayIso;
+  } else if (
+    preset === 'custom' &&
+    customFrom &&
+    customTo &&
+    /^\d{4}-\d{2}-\d{2}$/.test(customFrom) &&
+    /^\d{4}-\d{2}-\d{2}$/.test(customTo)
+  ) {
+    fromIso = customFrom <= customTo ? customFrom : customTo;
+    toIso = customFrom <= customTo ? customTo : customFrom;
+  }
+
+  return {
+    startUtc: toIstStart(fromIso),
+    endUtc: toIstEnd(toIso),
+    fromIso,
+    toIso,
+  };
+}
