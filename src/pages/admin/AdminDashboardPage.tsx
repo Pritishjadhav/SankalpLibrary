@@ -29,7 +29,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { HallFloorPlan, type FloorPlanSeat } from '../../components/HallFloorPlan';
 import { AnimatedCounter } from '../../components/MotionPrimitives';
 import { useNotifications } from '../../context/NotificationContext';
@@ -165,9 +165,9 @@ interface OpsStatsResponse {
     };
   };
   analytics: {
-    monthlyRevenue: Array<{ month: string; revenueInr: number }>;
-    monthlyRegistrations: Array<{ month: string; count: number }>;
-    monthlyBookings: Array<{ month: string; count: number }>;
+    monthlyRevenue: Array<{ month: string; monthKey?: string; revenueInr: number }>;
+    monthlyRegistrations: Array<{ month: string; monthKey?: string; count: number }>;
+    monthlyBookings: Array<{ month: string; monthKey?: string; count: number }>;
     planDistribution: Array<{ name: string; count: number }>;
     cashVsUpi: {
       cashInr: number;
@@ -313,7 +313,7 @@ function MiniBarChart({
   valuePrefix = '',
 }: {
   title: string;
-  items: Array<{ label: string; value: number }>;
+  items: Array<{ label: string; value: number; to: string }>;
   barColor: string;
   valuePrefix?: string;
 }) {
@@ -325,24 +325,26 @@ function MiniBarChart({
         {items.map((item) => {
           const heightPct = Math.max(6, Math.round((item.value / maxVal) * 100));
           return (
-            <div
+            <Link
               key={item.label}
-              className="flex flex-1 flex-col items-center gap-1.5"
+              to={item.to}
+              title={`View ${title} for ${item.label}`}
+              className="group flex flex-1 cursor-pointer flex-col items-center gap-1.5 rounded-lg p-0.5 transition-colors hover:bg-[#F4F8FF]"
             >
-              <span className="tabular-nums-jakarta text-[10px] font-semibold text-[#64748B]">
+              <span className="tabular-nums-jakarta text-[10px] font-semibold text-[#64748B] group-hover:text-[#477BC4]">
                 {valuePrefix}
                 {item.value.toLocaleString('en-IN')}
               </span>
               <div className="flex h-20 w-full items-end justify-center rounded-md bg-[#F8FAFC] px-1">
                 <div
-                  className={cn('w-full max-w-[26px] rounded-t-md transition-all duration-300', barColor)}
+                  className={cn('w-full max-w-[26px] rounded-t-md transition-all duration-300 group-hover:opacity-85', barColor)}
                   style={{ height: `${heightPct}%` }}
                 />
               </div>
-              <span className="text-[10px] font-medium text-[#64748B]">
+              <span className="text-[10px] font-medium text-[#64748B] group-hover:text-[#29384C]">
                 {item.label}
               </span>
-            </div>
+            </Link>
           );
         })}
       </div>
@@ -361,15 +363,27 @@ const DATE_PRESETS: Array<{ value: DatePreset; label: string }> = [
 ];
 
 export default function AdminDashboardPage() {
+  const [searchParams] = useSearchParams();
   const { notifications } = useNotifications();
   const prefersReducedMotion = useReducedMotion();
   const [data, setData] = useState<OpsStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const [datePreset, setDatePreset] = useState<DatePreset>('this_month');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
+  const [datePreset, setDatePreset] = useState<DatePreset>(
+    (searchParams.get('datePreset') as DatePreset) || 'this_month',
+  );
+  const [customFrom, setCustomFrom] = useState(searchParams.get('from') || '');
+  const [customTo, setCustomTo] = useState(searchParams.get('to') || '');
+
+  const rangeQuery = (() => {
+    const p = new URLSearchParams({ datePreset });
+    if (datePreset === 'custom' && customFrom && customTo) {
+      p.set('from', customFrom);
+      p.set('to', customTo);
+    }
+    return p.toString();
+  })();
 
   // Interactive Hall Layout Modal
   const [modalHall, setModalHall] = useState<HallOccupancyItem | null>(null);
@@ -546,120 +560,138 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Registered Students',
                     value: s.totalStudents,
+                    to: '/admin/dashboard/details/registered-students',
                     icon: Users,
                     tone: 'bg-[#E4EDFA] text-[#477BC4]',
                   },
                   {
                     label: 'Active Students',
                     value: s.totalActiveStudents,
+                    to: '/admin/dashboard/details/active-students',
                     icon: UserCheck,
                     tone: 'bg-[#ECFDF5] text-[#059669]',
                   },
                   {
                     label: 'Inactive Students',
                     value: s.totalInactiveStudents,
+                    to: '/admin/dashboard/details/inactive-students',
                     icon: Lock,
                     tone: 'bg-[#F1F5F9] text-[#64748B]',
                   },
                   {
                     label: 'Male Students',
                     value: s.registeredBoys,
+                    to: '/admin/dashboard/details/male-students',
                     icon: Users,
                     tone: 'bg-[#F4F8FF] text-[#477BC4]',
                   },
                   {
                     label: 'Female Students',
                     value: s.registeredGirls,
+                    to: '/admin/dashboard/details/female-students',
                     icon: Users,
                     tone: 'bg-[#FCE7F3] text-[#BE185D]',
                   },
                   {
                     label: 'With Allocated Cabins',
                     value: s.studentsWithAllocatedCabins,
+                    to: '/admin/dashboard/details/students-with-cabins',
                     icon: Armchair,
                     tone: 'bg-[#E4EDFA] text-[#477BC4]',
                   },
                   {
                     label: 'Without Cabins',
                     value: s.studentsWithoutAllocatedCabins,
+                    to: '/admin/dashboard/details/students-without-cabins',
                     icon: Users,
                     tone: 'bg-[#F8FAFC] text-[#64748B]',
                   },
                   {
                     label: 'Total Cabins',
                     value: s.totalSeats,
+                    to: '/admin/dashboard/details/total-cabins',
                     icon: Building2,
                     tone: 'bg-[#E4EDFA] text-[#477BC4]',
                   },
                   {
                     label: 'Allocated Cabins',
                     value: s.confirmedOccupiedSeats,
+                    to: '/admin/dashboard/details/allocated-cabins',
                     icon: Armchair,
                     tone: 'bg-[#FEE2E2] text-[#DC2626]',
                   },
                   {
                     label: 'Available Cabins',
                     value: s.availableSeats,
+                    to: '/admin/dashboard/details/available-cabins',
                     icon: CheckCircle2,
                     tone: 'bg-[#ECFDF5] text-[#059669]',
                   },
                   {
                     label: 'Temporarily Reserved',
                     value: s.tempReservedSeats,
+                    to: '/admin/dashboard/details/temp-reserved-cabins',
                     icon: Clock,
                     tone: 'bg-[#FEF3C7] text-[#D97706]',
                   },
                   {
                     label: 'Pending Bookings',
                     value: s.pendingBookingRequests,
+                    to: '/admin/dashboard/details/pending-bookings',
                     icon: CalendarCheck,
                     tone: 'bg-[#FEF3C7] text-[#B45309]',
                   },
                   {
                     label: 'Pending Approvals',
                     value: s.pendingVerifications,
+                    to: '/admin/dashboard/details/pending-approvals',
                     icon: BadgeCheck,
                     tone: 'bg-[#FEF3C7] text-[#D97706]',
                   },
                   {
                     label: 'Active Memberships',
                     value: s.activeMemberships,
+                    to: '/admin/dashboard/details/active-memberships',
                     icon: Award,
                     tone: 'bg-[#ECFDF5] text-[#059669]',
                   },
                   {
                     label: 'Expired Memberships',
                     value: s.expiredMemberships,
+                    to: '/admin/dashboard/details/expired-memberships',
                     icon: Lock,
                     tone: 'bg-[#FEE2E2] text-[#B91C1C]',
                   },
                   {
                     label: 'Expiring Within 7d',
                     value: s.expiringMemberships,
+                    to: '/admin/dashboard/details/expiring-7-days',
                     icon: Clock,
                     tone: 'bg-[#FFFBEB] text-[#B45309]',
                   },
                 ].map((card) => {
                   const Icon = card.icon;
                   return (
-                    <div
+                    <Link
                       key={card.label}
-                      className="flex items-center gap-3 rounded-[16px] border border-[#E3EAF2] bg-[#FFFFFF] p-3.5 shadow-xs transition-shadow hover:shadow-sm"
+                      to={card.to}
+                      className="group flex cursor-pointer items-center gap-3 rounded-[16px] border border-[#E3EAF2] bg-[#FFFFFF] p-3.5 shadow-xs transition-all hover:border-[#477BC4]/50 hover:shadow-sm"
                     >
                       <span
                         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${card.tone}`}
                       >
                         <Icon className="h-4 w-4" aria-hidden="true" />
                       </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-[11px] font-medium text-[#64748B]">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11px] font-medium text-[#64748B] group-hover:text-[#477BC4]">
                           {card.label}
                         </p>
                         <p className="tabular-nums-jakarta mt-0.5 text-lg font-bold text-[#29384C]">
                           <AnimatedCounter target={card.value} />
                         </p>
                       </div>
-                    </div>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#CBD5E1] transition-transform group-hover:translate-x-0.5 group-hover:text-[#477BC4]" />
+                    </Link>
                   );
                 })}
               </div>
@@ -683,7 +715,7 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Pending Seat Booking Requests',
                     count: s.pendingBookingRequests,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/pending-bookings',
                     tone: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
                   },
                   {
@@ -701,13 +733,13 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Pending Membership Renewals',
                     count: s.pendingRenewalRequests,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/pending-renewals',
                     tone: 'text-[#5B4BB7] bg-[#F1EDFA] border-[#DDD6FE]',
                   },
                   {
                     label: 'Upcoming Membership Expirations',
                     count: s.expiringMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/expiring-7-days',
                     tone: 'text-[#B45309] bg-[#FFFBEB] border-[#FDE68A]',
                   },
                   {
@@ -768,7 +800,10 @@ export default function AdminDashboardPage() {
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <div>
+                          <Link
+                            to={`/admin/halls?hallId=${hall.id}`}
+                            className="group cursor-pointer"
+                          >
                             <p className="text-[11px] font-bold tracking-wide text-[#477BC4] uppercase">
                               {hall.code} •{' '}
                               {isCombined
@@ -777,10 +812,10 @@ export default function AdminDashboardPage() {
                                   ? 'Boys Only'
                                   : 'Girls Only'}
                             </p>
-                            <h3 className="mt-0.5 text-base font-bold text-[#29384C]">
+                            <h3 className="mt-0.5 text-base font-bold text-[#29384C] group-hover:text-[#477BC4]">
                               {hall.name}
                             </h3>
-                          </div>
+                          </Link>
                           <span className="tabular-nums-jakarta rounded-full bg-[#E4EDFA] px-2.5 py-0.5 text-xs font-bold text-[#477BC4]">
                             {hall.occupancyPct}% Occupied
                           </span>
@@ -794,39 +829,54 @@ export default function AdminDashboardPage() {
                         </div>
 
                         <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
-                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                          <Link
+                            to={`/admin/dashboard/details/total-cabins?hallId=${hall.id}`}
+                            className="flex justify-between border-b border-[#F1F5F9] pb-1 hover:text-[#477BC4]"
+                          >
                             <dt className="text-[#64748B]">Total Cabins</dt>
                             <dd className="tabular-nums-jakarta font-bold text-[#29384C]">
                               {hall.totalCabins}
                             </dd>
-                          </div>
-                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                          </Link>
+                          <Link
+                            to={`/admin/dashboard/details/allocated-cabins?hallId=${hall.id}`}
+                            className="flex justify-between border-b border-[#F1F5F9] pb-1 hover:text-[#477BC4]"
+                          >
                             <dt className="text-[#64748B]">Allocated</dt>
                             <dd className="tabular-nums-jakarta font-bold text-[#DC2626]">
                               {hall.confirmedBookedCabins}
                             </dd>
-                          </div>
-                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                          </Link>
+                          <Link
+                            to={`/admin/dashboard/details/available-cabins?hallId=${hall.id}`}
+                            className="flex justify-between border-b border-[#F1F5F9] pb-1 hover:text-[#477BC4]"
+                          >
                             <dt className="text-[#64748B]">Available</dt>
                             <dd className="tabular-nums-jakarta font-bold text-[#059669]">
                               {hall.availableCabins}
                             </dd>
-                          </div>
-                          <div className="flex justify-between border-b border-[#F1F5F9] pb-1">
+                          </Link>
+                          <Link
+                            to={`/admin/dashboard/details/temp-reserved-cabins?hallId=${hall.id}`}
+                            className="flex justify-between border-b border-[#F1F5F9] pb-1 hover:text-[#477BC4]"
+                          >
                             <dt className="text-[#64748B]">Temp Reserved</dt>
                             <dd className="tabular-nums-jakarta font-bold text-[#D97706]">
                               {hall.tempReservedCabins}
                             </dd>
-                          </div>
+                          </Link>
                           {(hall.upcomingConfirmedCabins ?? 0) > 0 ? (
-                            <div className="col-span-2 flex justify-between border-b border-[#F1F5F9] pb-1">
+                            <Link
+                              to={`/admin/dashboard/details/upcoming-confirmed-cabins?hallId=${hall.id}`}
+                              className="col-span-2 flex justify-between border-b border-[#F1F5F9] pb-1 hover:text-[#477BC4]"
+                            >
                               <dt className="text-[#64748B]">
                                 Upcoming Confirmed
                               </dt>
                               <dd className="tabular-nums-jakarta font-bold text-[#3730A3]">
                                 {hall.upcomingConfirmedCabins}
                               </dd>
-                            </div>
+                            </Link>
                           ) : null}
                           {isCombined ? (
                             <>
@@ -929,84 +979,98 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Total Revenue (All-Time)',
                     val: formatInr(fin.totalRevenuePaise),
+                    to: `/admin/dashboard/details/total-revenue?${rangeQuery}`,
                     icon: IndianRupee,
                     tone: 'text-[#059669] bg-[#ECFDF5]',
                   },
                   {
                     label: 'Current Month Revenue',
                     val: formatInr(fin.currentMonthRevenuePaise),
+                    to: `/admin/dashboard/details/current-month-revenue?${rangeQuery}`,
                     icon: TrendingUp,
                     tone: 'text-[#477BC4] bg-[#E4EDFA]',
                   },
                   {
                     label: "Today's Revenue",
                     val: formatInr(fin.todayRevenuePaise),
+                    to: `/admin/dashboard/details/today-revenue?${rangeQuery}`,
                     icon: IndianRupee,
                     tone: 'text-[#477BC4] bg-[#F4F8FF]',
                   },
                   {
                     label: 'Cash Payments (Range)',
                     val: `${formatInr(fin.totalCashPaymentsPaise)} (${fin.totalCashCount})`,
+                    to: `/admin/dashboard/details/cash-payments?${rangeQuery}`,
                     icon: Banknote,
                     tone: 'text-[#059669] bg-[#ECFDF5]',
                   },
                   {
                     label: 'UPI Payments (Range)',
                     val: `${formatInr(fin.totalUpiPaymentsPaise)} (${fin.totalUpiCount})`,
+                    to: `/admin/dashboard/details/upi-payments?${rangeQuery}`,
                     icon: CreditCard,
                     tone: 'text-[#477BC4] bg-[#E4EDFA]',
                   },
                   {
                     label: 'Approved Payments',
                     val: `${formatInr(fin.totalApprovedPaymentsPaise)} (${fin.totalApprovedCount})`,
+                    to: `/admin/dashboard/details/approved-payments?${rangeQuery}`,
                     icon: CheckCircle2,
                     tone: 'text-[#059669] bg-[#ECFDF5]',
                   },
                   {
                     label: 'Pending Payment Amount',
                     val: formatInr(fin.pendingPaymentAmountPaise),
+                    to: `/admin/dashboard/details/pending-payment-amount?${rangeQuery}`,
                     icon: Clock,
                     tone: 'text-[#D97706] bg-[#FEF3C7]',
                   },
                   {
                     label: 'Security Deposits Held',
                     val: formatInr(fin.totalSecurityDepositsPaise),
+                    to: `/admin/dashboard/details/security-deposits-held?${rangeQuery}`,
                     icon: ShieldCheck,
                     tone: 'text-[#5B4BB7] bg-[#F1EDFA]',
                   },
                   {
                     label: 'Refunded Amount',
                     val: formatInr(fin.refundedAmountPaise),
+                    to: `/admin/dashboard/details/refunded-amount?${rangeQuery}`,
                     icon: RefreshCw,
                     tone: 'text-[#DC2626] bg-[#FEE2E2]',
                   },
                   {
                     label: 'Renewal Revenue (Range)',
                     val: formatInr(fin.renewalRevenuePaise),
+                    to: `/admin/dashboard/details/renewal-revenue?${rangeQuery}`,
                     icon: Award,
                     tone: 'text-[#477BC4] bg-[#E4EDFA]',
                   },
                 ].map((f) => {
                   const Icon = f.icon;
                   return (
-                    <div
+                    <Link
                       key={f.label}
-                      className="rounded-xl border border-[#E3EAF2] bg-[#FAFBFD] p-3.5"
+                      to={f.to}
+                      className="group cursor-pointer rounded-xl border border-[#E3EAF2] bg-[#FAFBFD] p-3.5 transition-all hover:border-[#477BC4]/50 hover:bg-white hover:shadow-xs"
                     >
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${f.tone}`}
-                        >
-                          <Icon className="h-3.5 w-3.5" />
-                        </span>
-                        <p className="truncate text-[11px] font-medium text-[#64748B]">
-                          {f.label}
-                        </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${f.tone}`}
+                          >
+                            <Icon className="h-3.5 w-3.5" />
+                          </span>
+                          <p className="truncate text-[11px] font-medium text-[#64748B] group-hover:text-[#477BC4]">
+                            {f.label}
+                          </p>
+                        </div>
+                        <ArrowRight className="h-3 w-3 shrink-0 text-[#CBD5E1] group-hover:text-[#477BC4]" />
                       </div>
                       <p className="tabular-nums-jakarta mt-2 text-sm font-bold text-[#29384C]">
                         {f.val}
                       </p>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -1033,67 +1097,67 @@ export default function AdminDashboardPage() {
                   {
                     label: 'Active Memberships',
                     val: mem.activeMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/active-memberships',
                     tone: 'border-[#BBF7D0] bg-[#ECFDF5]/60 text-[#15803D]',
                   },
                   {
                     label: 'Monthly Plans (1M)',
                     val: mem.monthlyMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/monthly-plans',
                     tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
                   },
                   {
                     label: 'Three-Month Plans (3M)',
                     val: mem.threeMonthMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/three-month-plans',
                     tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
                   },
                   {
                     label: 'Six-Month Plans (6M)',
                     val: mem.sixMonthMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/six-month-plans',
                     tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
                   },
                   {
                     label: 'Custom Memberships',
                     val: mem.customMemberships,
-                    to: '/admin/plans',
+                    to: '/admin/dashboard/details/custom-memberships',
                     tone: 'border-[#E3EAF2] bg-[#FAFBFD] text-[#29384C]',
                   },
                   {
                     label: 'Expiring Today',
                     val: mem.expiringToday,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/expiring-today',
                     tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
                   },
                   {
                     label: 'Expiring Within 3 Days',
                     val: mem.expiringWithin3Days,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/expiring-3-days',
                     tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
                   },
                   {
                     label: 'Expiring Within 7 Days',
                     val: mem.expiringWithin7Days,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/expiring-7-days',
                     tone: 'border-[#FDE68A] bg-[#FFFBEB] text-[#B45309]',
                   },
                   {
                     label: 'Expired Memberships',
                     val: mem.expiredMemberships,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/expired-memberships',
                     tone: 'border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C]',
                   },
                   {
                     label: 'Pending Renewals',
                     val: mem.pendingRenewalRequests,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/pending-renewals',
                     tone: 'border-[#DDD6FE] bg-[#F1EDFA] text-[#5B4BB7]',
                   },
                   {
                     label: 'Completed Renewals',
                     val: mem.completedRenewals,
-                    to: '/admin/bookings',
+                    to: '/admin/dashboard/details/completed-renewals',
                     tone: 'border-[#BBF7D0] bg-[#ECFDF5]/60 text-[#15803D]',
                   },
                 ].map((m) => (
@@ -1136,6 +1200,7 @@ export default function AdminDashboardPage() {
                   items={an.monthlyRevenue.map((r) => ({
                     label: r.month,
                     value: r.revenueInr,
+                    to: `/admin/dashboard/details/monthly-revenue${r.monthKey ? `?month=${encodeURIComponent(r.monthKey)}` : ''}`,
                   }))}
                   barColor="bg-[#477BC4]"
                   valuePrefix="₹"
@@ -1145,6 +1210,7 @@ export default function AdminDashboardPage() {
                   items={an.monthlyRegistrations.map((r) => ({
                     label: r.month,
                     value: r.count,
+                    to: `/admin/dashboard/details/monthly-registrations${r.monthKey ? `?month=${encodeURIComponent(r.monthKey)}` : ''}`,
                   }))}
                   barColor="bg-[#059669]"
                 />
@@ -1153,6 +1219,7 @@ export default function AdminDashboardPage() {
                   items={an.monthlyBookings.map((r) => ({
                     label: r.month,
                     value: r.count,
+                    to: `/admin/dashboard/details/monthly-bookings${r.monthKey ? `?month=${encodeURIComponent(r.monthKey)}` : ''}`,
                   }))}
                   barColor="bg-[#5B4BB7]"
                 />
@@ -1170,28 +1237,43 @@ export default function AdminDashboardPage() {
                       girls={s.registeredGirls}
                       other={s.registeredOtherGender}
                     />
-                    <div className="space-y-2 text-xs">
-                      <p className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#477BC4]" />
-                        <span className="text-[#64748B]">Male:</span>
+                    <div className="flex-1 space-y-1.5 text-xs">
+                      <Link
+                        to="/admin/dashboard/details/male-students"
+                        className="flex items-center justify-between rounded-lg px-2 py-1 hover:bg-[#F4F8FF]"
+                      >
+                        <span className="flex items-center gap-2 text-[#64748B]">
+                          <span className="h-2.5 w-2.5 rounded-full bg-[#477BC4]" />
+                          Male
+                        </span>
                         <span className="tabular-nums-jakarta font-bold text-[#29384C]">
                           {s.registeredBoys}
                         </span>
-                      </p>
-                      <p className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#D96B8A]" />
-                        <span className="text-[#64748B]">Female:</span>
+                      </Link>
+                      <Link
+                        to="/admin/dashboard/details/female-students"
+                        className="flex items-center justify-between rounded-lg px-2 py-1 hover:bg-[#F4F8FF]"
+                      >
+                        <span className="flex items-center gap-2 text-[#64748B]">
+                          <span className="h-2.5 w-2.5 rounded-full bg-[#D96B8A]" />
+                          Female
+                        </span>
                         <span className="tabular-nums-jakarta font-bold text-[#29384C]">
                           {s.registeredGirls}
                         </span>
-                      </p>
-                      <p className="flex items-center gap-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#94A3B8]" />
-                        <span className="text-[#64748B]">Other:</span>
+                      </Link>
+                      <Link
+                        to="/admin/dashboard/details/other-gender-students"
+                        className="flex items-center justify-between rounded-lg px-2 py-1 hover:bg-[#F4F8FF]"
+                      >
+                        <span className="flex items-center gap-2 text-[#64748B]">
+                          <span className="h-2.5 w-2.5 rounded-full bg-[#94A3B8]" />
+                          Other / Not Specified
+                        </span>
                         <span className="tabular-nums-jakarta font-bold text-[#29384C]">
                           {s.registeredOtherGender}
                         </span>
-                      </p>
+                      </Link>
                     </div>
                   </div>
                 </div>
@@ -1224,8 +1306,11 @@ export default function AdminDashboardPage() {
                             />
                           ) : null}
                         </div>
-                        <div className="space-y-1.5">
-                          <div className="flex justify-between">
+                        <div className="space-y-1">
+                          <Link
+                            to={`/admin/dashboard/details/cash-payments?${rangeQuery}`}
+                            className="flex justify-between rounded-lg px-2 py-1 hover:bg-[#F4F8FF]"
+                          >
                             <span className="text-[#64748B]">
                               Cash ({an.cashVsUpi.cashCount} txns)
                             </span>
@@ -1233,8 +1318,11 @@ export default function AdminDashboardPage() {
                               ₹{an.cashVsUpi.cashInr.toLocaleString('en-IN')} (
                               {cashPct}%)
                             </span>
-                          </div>
-                          <div className="flex justify-between">
+                          </Link>
+                          <Link
+                            to={`/admin/dashboard/details/upi-payments?${rangeQuery}`}
+                            className="flex justify-between rounded-lg px-2 py-1 hover:bg-[#F4F8FF]"
+                          >
                             <span className="text-[#64748B]">
                               UPI ({an.cashVsUpi.upiCount} txns)
                             </span>
@@ -1242,7 +1330,7 @@ export default function AdminDashboardPage() {
                               ₹{an.cashVsUpi.upiInr.toLocaleString('en-IN')} (
                               {upiPct}%)
                             </span>
-                          </div>
+                          </Link>
                         </div>
                       </div>
                     );
@@ -1268,7 +1356,11 @@ export default function AdminDashboardPage() {
                               )
                             : 0;
                         return (
-                          <div key={plan.name}>
+                          <Link
+                            key={plan.name}
+                            to={`/admin/dashboard/details/plan-distribution?planName=${encodeURIComponent(plan.name)}`}
+                            className="block rounded-lg p-1 transition-colors hover:bg-[#F4F8FF]"
+                          >
                             <div className="flex justify-between font-medium">
                               <span className="truncate text-[#29384C]">
                                 {plan.name}
@@ -1283,7 +1375,7 @@ export default function AdminDashboardPage() {
                                 style={{ width: `${pct}%` }}
                               />
                             </div>
-                          </div>
+                          </Link>
                         );
                       })}
                     </div>
@@ -1304,7 +1396,11 @@ export default function AdminDashboardPage() {
                     const tempPct = (h.tempReservedCabins / total) * 100;
                     const blockPct = (h.blockedCabins / total) * 100;
                     return (
-                      <div key={h.id}>
+                      <Link
+                        key={h.id}
+                        to={`/admin/halls?hallId=${h.id}`}
+                        className="block rounded-xl p-2 transition-colors hover:bg-[#F4F8FF]"
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                           <span className="font-semibold text-[#29384C]">
                             {h.code} — {h.name}
@@ -1336,7 +1432,7 @@ export default function AdminDashboardPage() {
                             title={`Blocked: ${h.blockedCabins}`}
                           />
                         </div>
-                      </div>
+                      </Link>
                     );
                   })}
                 </div>

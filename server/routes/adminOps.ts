@@ -12,6 +12,10 @@ import {
   requireSameOrigin,
 } from '../middleware/auth';
 import {
+  exportAdminDashboardDetail,
+  getAdminDashboardDetail,
+} from '../services/adminDashboardDetailService';
+import {
   ensureConfirmedSeatReservation,
   getHallSeatAvailability,
   lockAndVerifySeatAvailability,
@@ -821,14 +825,17 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       analytics: {
         monthlyRevenue: monthBuckets.map((b) => ({
           month: b.label,
+          monthKey: b.key,
           revenueInr: Math.round(b.revenuePaise / 100),
         })),
         monthlyRegistrations: monthBuckets.map((b) => ({
           month: b.label,
+          monthKey: b.key,
           count: b.registrations,
         })),
         monthlyBookings: monthBuckets.map((b) => ({
           month: b.label,
+          monthKey: b.key,
           count: b.bookings,
         })),
         planDistribution: Array.from(planDistMap.entries()).map(
@@ -850,6 +857,89 @@ adminOpsRouter.get('/stats', async (req: Request, res: Response) => {
       .json({ success: false, message: 'Failed to load dashboard statistics.' });
   }
 });
+
+adminOpsRouter.get(
+  '/dashboard-details/:metric',
+  async (req: Request, res: Response) => {
+    try {
+      const metric = String(req.params.metric);
+      const q = req.query;
+      const result = await getAdminDashboardDetail({
+        metric,
+        search: typeof q.search === 'string' ? q.search : undefined,
+        hallId: typeof q.hallId === 'string' ? q.hallId : undefined,
+        timeSlotId: typeof q.timeSlotId === 'string' ? q.timeSlotId : undefined,
+        datePreset: typeof q.datePreset === 'string' ? q.datePreset : undefined,
+        from: typeof q.from === 'string' ? q.from : undefined,
+        to: typeof q.to === 'string' ? q.to : undefined,
+        month: typeof q.month === 'string' ? q.month : undefined,
+        planName: typeof q.planName === 'string' ? q.planName : undefined,
+        gender: typeof q.gender === 'string' ? q.gender : undefined,
+        method: typeof q.method === 'string' ? q.method : undefined,
+        sortBy: typeof q.sortBy === 'string' ? q.sortBy : undefined,
+        sortDir: q.sortDir === 'asc' ? 'asc' : 'desc',
+        page: typeof q.page === 'string' ? Number(q.page) : 1,
+        limit: typeof q.limit === 'string' ? Number(q.limit) : 25,
+      });
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('Unknown dashboard metric')) {
+        return res.status(404).json({ success: false, message: msg });
+      }
+      console.error('[AdminOps DashboardDetails] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to load detailed records.',
+      });
+    }
+  },
+);
+
+adminOpsRouter.get(
+  '/dashboard-details/:metric/export',
+  async (req: Request, res: Response) => {
+    try {
+      const metric = String(req.params.metric);
+      const format = req.query.format === 'pdf' ? 'pdf' : 'xlsx';
+      const q = req.query;
+      const exported = await exportAdminDashboardDetail(
+        {
+          metric,
+          search: typeof q.search === 'string' ? q.search : undefined,
+          hallId: typeof q.hallId === 'string' ? q.hallId : undefined,
+          timeSlotId:
+            typeof q.timeSlotId === 'string' ? q.timeSlotId : undefined,
+          datePreset:
+            typeof q.datePreset === 'string' ? q.datePreset : undefined,
+          from: typeof q.from === 'string' ? q.from : undefined,
+          to: typeof q.to === 'string' ? q.to : undefined,
+          month: typeof q.month === 'string' ? q.month : undefined,
+          planName: typeof q.planName === 'string' ? q.planName : undefined,
+          sortBy: typeof q.sortBy === 'string' ? q.sortBy : undefined,
+          sortDir: q.sortDir === 'asc' ? 'asc' : 'desc',
+        },
+        format,
+      );
+      res.setHeader('Content-Type', exported.contentType);
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${exported.filename}"`,
+      );
+      return res.send(exported.buffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('Unknown dashboard metric')) {
+        return res.status(404).json({ success: false, message: msg });
+      }
+      console.error('[AdminOps DashboardDetailsExport] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to export detailed records.',
+      });
+    }
+  },
+);
 
 /**
  * GET /api/admin/ops/halls

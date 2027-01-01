@@ -35,6 +35,9 @@ const StudentProfilePage = lazy(
 const AdminDashboardPage = lazy(
   () => import('./pages/admin/AdminDashboardPage'),
 );
+const AdminDashboardDetailPage = lazy(
+  () => import('./pages/admin/AdminDashboardDetailPage'),
+);
 const AdminStudentsPage = lazy(
   () => import('./pages/admin/AdminStudentsPage'),
 );
@@ -187,6 +190,10 @@ export function App() {
                 <Route
                   path="/admin/dashboard"
                   element={<AdminDashboardPage />}
+                />
+                <Route
+                  path="/admin/dashboard/details/:metric"
+                  element={<AdminDashboardDetailPage />}
                 />
                 <Route
                   path="/admin/students"
