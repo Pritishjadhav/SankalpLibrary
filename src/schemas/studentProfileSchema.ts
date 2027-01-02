@@ -14,6 +14,7 @@ export const ID_PROOF_OPTIONS = [
   'Driving Licence',
   'Passport',
   'College ID Card',
+  'Voter ID Card',
   'Other',
 ] as const;
 

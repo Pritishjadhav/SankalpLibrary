@@ -258,7 +258,6 @@ export default function StudentProfilePage() {
   const educationOngoing = watch('educationOngoing');
   const idProofTypeVal = watch('idProofType') || '';
   const idProofNameVal = watch('idProofName') || '';
-  const idDetectionStatusVal = watch('idDetectionStatus') || '';
 
   useEffect(() => {
     if (whatsappSame) {
@@ -1188,7 +1187,6 @@ export default function StudentProfilePage() {
               idBack={docs.idBack as IdentityDocInfo | null}
               idProofType={idProofTypeVal}
               idProofName={idProofNameVal}
-              idDetectionStatus={idDetectionStatusVal}
               uploadProgress={{
                 ID_FRONT: uploadProgress.ID_FRONT,
                 ID_BACK: uploadProgress.ID_BACK,

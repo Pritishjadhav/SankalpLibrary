@@ -195,14 +195,21 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
       typeof req.body?.idDetectionStatus === 'string'
         ? req.body.idDetectionStatus.trim().toUpperCase()
         : '';
+    if (kindRaw === 'ID_FRONT' && idDetectionStatus !== 'DETECTED') {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Unable to verify document type. Please upload a clear and valid identity document.',
+      });
+    }
     if (
-      kindRaw !== 'PHOTO' &&
+      kindRaw === 'ID_BACK' &&
       (idDetectionStatus === 'INVALID' || idDetectionStatus === 'UNREADABLE')
     ) {
       return res.status(400).json({
         success: false,
         message:
-          'The uploaded document is not a valid identity proof. Please upload or scan a clear and correct identity document.',
+          'The uploaded document is not a supported identity proof. Please upload a valid identity document.',
       });
     }
 

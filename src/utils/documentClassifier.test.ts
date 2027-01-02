@@ -57,15 +57,24 @@ describe('documentClassifier', () => {
     expect(result.detectedType).toBe('College ID Card');
   });
 
-  it('detects Voter ID under Other with suggestedOtherName', () => {
-    const sample = `
+  it('detects Voter ID Card in English, Hindi, and Marathi', () => {
+    const enSample = `
       Election Commission of India
       Elector Photo Identity Card
+      EPIC ABC1234567
     `;
-    const result = classifyIdentityDocument(sample);
-    expect(result.detectionStatus).toBe('DETECTED');
-    expect(result.detectedType).toBe('Other');
-    expect(result.suggestedOtherName).toBe('Voter ID Card');
+    const enResult = classifyIdentityDocument(enSample);
+    expect(enResult.detectionStatus).toBe('DETECTED');
+    expect(enResult.detectedType).toBe('Voter ID Card');
+
+    const hiMrSample = `
+      भारत निर्वाचन आयोग
+      मतदार ओळखपत्र
+      EPIC XYZ7654321
+    `;
+    const hiMrResult = classifyIdentityDocument(hiMrSample);
+    expect(hiMrResult.detectionStatus).toBe('DETECTED');
+    expect(hiMrResult.detectedType).toBe('Voter ID Card');
   });
 
   it('rejects UPI payment screenshots, tax invoices, and college fee receipts as INVALID', () => {

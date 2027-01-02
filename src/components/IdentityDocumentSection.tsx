@@ -12,11 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { CustomSelect } from './CustomSelect';
-import {
-  ID_PROOF_OPTIONS,
-  ID_PROOF_REQUIRES_BACK,
-} from '../schemas/studentProfileSchema';
+import { ID_PROOF_REQUIRES_BACK } from '../schemas/studentProfileSchema';
 import { cn } from '../utils/cn';
 import {
   compressImageFileIfNeeded,
@@ -42,7 +38,6 @@ interface IdentityDocumentSectionProps {
   idBack: IdentityDocInfo | null;
   idProofType: string;
   idProofName: string;
-  idDetectionStatus: string;
   uploadProgress: { ID_FRONT: number | null; ID_BACK: number | null };
   onUploadFile: (
     kind: 'ID_FRONT' | 'ID_BACK',
@@ -73,7 +68,6 @@ export function IdentityDocumentSection({
   idBack,
   idProofType,
   idProofName,
-  idDetectionStatus,
   uploadProgress,
   onUploadFile,
   onRemoveFile,
@@ -163,29 +157,25 @@ export function IdentityDocumentSection({
           status: 'INVALID',
           title: 'Invalid Identity Document',
           message:
-            'Invalid identity document. Please upload or scan a clear and valid identity proof.',
+            'The uploaded document is not a supported identity proof. Please upload a valid identity document.',
         });
         return;
       }
 
-      if (result.detectionStatus === 'UNREADABLE') {
-        if (uploadTarget) setPendingUploadFile(uploadTarget);
+      if (
+        result.detectionStatus === 'UNREADABLE' ||
+        result.detectionStatus === 'UNCERTAIN' ||
+        !result.detectedType
+      ) {
+        setPendingUploadFile(null);
         setRejectionState({
-          status: 'UNREADABLE',
+          status:
+            result.detectionStatus === 'UNREADABLE'
+              ? 'UNREADABLE'
+              : 'UNCERTAIN',
           title: 'Unable to Identify Document',
           message:
-            'Unable to read your identity document. Please capture a clearer photograph and try again.',
-        });
-        return;
-      }
-
-      if (result.detectionStatus === 'UNCERTAIN' || !result.detectedType) {
-        if (uploadTarget) setPendingUploadFile(uploadTarget);
-        setRejectionState({
-          status: 'UNCERTAIN',
-          title: 'Unable to Identify Document',
-          message:
-            'Unable to read your identity document. Please capture a clearer photograph and try again.',
+            'Please upload a correct and clear identity document. Ensure the entire document is visible and scan it carefully.',
         });
         return;
       }
@@ -449,16 +439,14 @@ export function IdentityDocumentSection({
               <Upload className="h-3.5 w-3.5 text-[#477BC4]" />
               Upload Again
             </button>
-            {rejectionState.status !== 'INVALID' ? (
-              <button
-                type="button"
-                onClick={() => onOpenCamera('ID_FRONT')}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                Retake Photo
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => onOpenCamera('ID_FRONT')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Retake Photo
+            </button>
             {lastScannedFilesRef.current.length > 0 ? (
               <button
                 type="button"
@@ -475,49 +463,11 @@ export function IdentityDocumentSection({
               </button>
             ) : null}
           </div>
-
-          {/* Manual fallback ONLY for uncertain plausible documents, NEVER for INVALID receipts */}
-          {rejectionState.status === 'UNCERTAIN' && pendingUploadFile ? (
-            <div className="mt-2 space-y-2 border-t border-[#FDE68A] pt-3">
-              <p className="font-semibold">
-                Or select the document type manually to save this document:
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-[220px] flex-1">
-                  <CustomSelect
-                    id="uncertain-id-proof-select"
-                    value={idProofType}
-                    onChange={(val) => {
-                      onUpdateIdMeta({
-                        idProofType: val,
-                        idDetectionStatus: 'MANUAL',
-                        idConfirmedByStudent: true,
-                      });
-                    }}
-                    options={ID_PROOF_OPTIONS}
-                    placeholder="Select document type"
-                  />
-                </div>
-                <button
-                  type="button"
-                  disabled={!idProofType}
-                  onClick={() => {
-                    const target = pendingUploadFile;
-                    if (!target || !idProofType) return;
-                    setPendingUploadFile(null);
-                    setRejectionState(null);
-                    void onUploadFile(target.kind, target.file, {
-                      idProofType,
-                      idProofName: idProofName || undefined,
-                      idDetectionStatus: 'MANUAL',
-                    });
-                  }}
-                  className="cursor-pointer rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
-                >
-                  Confirm &amp; Upload
-                </button>
-              </div>
-            </div>
+          {hasFront ? (
+            <p className="text-[11px] font-medium">
+              Your previously accepted identity document remains saved until a
+              valid replacement is submitted.
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -541,7 +491,7 @@ export function IdentityDocumentSection({
             </div>
           ) : null}
 
-          {idProofType ? (
+          {idProofType && !rejectionState ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#BBF7D0] bg-[#F2FBF6] px-4 py-3 text-xs text-[#1B5E3A]">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D]" />
@@ -555,11 +505,6 @@ export function IdentityDocumentSection({
                   — Identity document accepted successfully.
                 </span>
               </div>
-              {idDetectionStatus === 'MANUAL' ? (
-                <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#477BC4]">
-                  Manually Selected
-                </span>
-              ) : null}
             </div>
           ) : null}
 

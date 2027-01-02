@@ -57,7 +57,6 @@ describe('IdentityDocumentSection camera capture and OCR scan', () => {
         idBack={null}
         idProofType=""
         idProofName=""
-        idDetectionStatus=""
         uploadProgress={{ ID_FRONT: null, ID_BACK: null }}
         onUploadFile={onUploadFile}
         onRemoveFile={vi.fn()}
@@ -100,7 +99,6 @@ describe('IdentityDocumentSection camera capture and OCR scan', () => {
         idBack={null}
         idProofType=""
         idProofName=""
-        idDetectionStatus=""
         uploadProgress={{ ID_FRONT: null, ID_BACK: null }}
         onUploadFile={onUploadFile}
         onRemoveFile={vi.fn()}
@@ -116,9 +114,49 @@ describe('IdentityDocumentSection camera capture and OCR scan', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Invalid identity document. Please upload or scan a clear and valid identity proof.',
+        'The uploaded document is not a supported identity proof. Please upload a valid identity document.',
       ),
     ).toBeInTheDocument();
+    expect(onUploadFile).not.toHaveBeenCalled();
+  });
+
+  it('shows Unable to Identify Document without manual selection or Confirm & Upload for uncertain scans', async () => {
+    scanMock.mockResolvedValueOnce({
+      detectionStatus: 'UNCERTAIN',
+      detectedType: null,
+      confidence: 0.2,
+      matchedIndicators: [],
+    });
+
+    const onUploadFile = vi.fn();
+    const randomPhoto = new File(['random'], 'screen.jpg', {
+      type: 'image/jpeg',
+    });
+
+    render(
+      <IdentityDocumentSection
+        idFront={null}
+        idBack={null}
+        idProofType=""
+        idProofName=""
+        uploadProgress={{ ID_FRONT: null, ID_BACK: null }}
+        onUploadFile={onUploadFile}
+        onRemoveFile={vi.fn()}
+        onOpenCamera={vi.fn()}
+        onUpdateIdMeta={vi.fn()}
+        pendingCameraFile={{ kind: 'ID_FRONT', file: randomPhoto }}
+        onClearPendingCameraFile={vi.fn()}
+      />,
+    );
+
+    expect(
+      await screen.findByText('Unable to Identify Document'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Upload Again/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Retake Photo/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Scan Again/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Confirm & Upload/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select document type/i)).not.toBeInTheDocument();
     expect(onUploadFile).not.toHaveBeenCalled();
   });
 });

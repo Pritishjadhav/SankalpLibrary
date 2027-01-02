@@ -491,7 +491,10 @@ export default function AdminStudentDetailPage() {
                       Document Submission Status:{' '}
                       <span className="font-semibold text-[#29384C]">
                         {data.student.identityDocuments.front
-                          ? 'Submitted'
+                          ? data.student.identityDocuments.idDetectionStatus ===
+                            'MANUAL'
+                            ? 'Flagged for Admin Review (Legacy Manual Selection)'
+                            : 'Submitted'
                           : 'Not Submitted'}
                       </span>
                     </p>

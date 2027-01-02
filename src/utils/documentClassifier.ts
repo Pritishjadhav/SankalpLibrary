@@ -4,6 +4,7 @@ export type DetectedDocumentType =
   | 'Driving Licence'
   | 'Passport'
   | 'College ID Card'
+  | 'Voter ID Card'
   | 'Other';
 
 export type DocumentDetectionStatus =
@@ -277,15 +278,47 @@ export function classifyIdentityDocument(
     candidates.push({ type: 'College ID Card', score, indicators, hasPrimaryAnchor });
   }
 
-  // 6. Other known legitimate identity cards (Voter ID, Employee ID, Govt ID)
+  // 6. Voter ID Card (EPIC) — English, Hindi, and Marathi indicators
+  {
+    const indicators: string[] = [];
+    let score = 0;
+    let hasPrimaryAnchor = false;
+    if (
+      lower.includes('election commission of india') ||
+      text.includes('भारत निर्वाचन आयोग')
+    ) {
+      score += 0.45;
+      indicators.push('Election Commission of India');
+      hasPrimaryAnchor = true;
+    }
+    if (
+      lower.includes('elector photo identity card') ||
+      text.includes('मतदाता पहचान पत्र') ||
+      text.includes('मतदार ओळखपत्र')
+    ) {
+      score += 0.45;
+      indicators.push('Elector Photo Identity Card');
+      hasPrimaryAnchor = true;
+    }
+    if (/\bepic\b/i.test(text) || /\b[A-Z]{3}\d{7}\b/.test(text)) {
+      score += 0.25;
+      indicators.push('EPIC');
+    }
+    if (/\b(?:elector|voter|constituency|assembly)\b/i.test(text)) {
+      score += 0.2;
+      indicators.push('Electoral details');
+    }
+    candidates.push({
+      type: 'Voter ID Card',
+      score,
+      indicators,
+      hasPrimaryAnchor,
+    });
+  }
+
+  // 7. Other known legitimate identity cards (Employee ID, Govt ID, University ID)
   let suggestedOtherName: string | undefined;
   if (
-    (lower.includes('election commission of india') &&
-      (lower.includes('identity card') || lower.includes('elector'))) ||
-    lower.includes('elector photo identity card')
-  ) {
-    suggestedOtherName = 'Voter ID Card';
-  } else if (
     (lower.includes('employee id') || lower.includes('staff identity')) &&
     (lower.includes('card') || lower.includes('department') || lower.includes('emp'))
   ) {
@@ -295,6 +328,11 @@ export function classifyIdentityDocument(
     lower.includes('govt. identity card')
   ) {
     suggestedOtherName = 'Government Identity Card';
+  } else if (
+    lower.includes('university identity card') ||
+    lower.includes('university id card')
+  ) {
+    suggestedOtherName = 'University Identity Card';
   }
 
   candidates.sort((a, b) => b.score - a.score);
