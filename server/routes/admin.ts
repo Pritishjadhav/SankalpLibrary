@@ -34,6 +34,22 @@ const ADMIN_PHOTO_MIME_EXT: Record<string, string> = {
 
 export const adminRouter = Router();
 
+async function withD1Retry<T>(fn: () => Promise<T>): Promise<T> {
+  const delays = [40, 100];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < delays.length) {
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 adminRouter.use(requireAuth, requireRole('ADMIN'), requireSameOrigin);
 
 adminRouter.use((req, res, next) => {
@@ -676,6 +692,7 @@ adminRouter.get('/students', async (req, res) => {
       }
     }
 
+    const andConditions: Record<string, unknown>[] = [];
     const profileFilters: Record<string, unknown> = {};
     if (gender) profileFilters.gender = gender;
     if (preparingFor) profileFilters.preparingFor = preparingFor;
@@ -684,22 +701,24 @@ adminRouter.get('/students', async (req, res) => {
     if (status === 'complete') {
       profileFilters.isComplete = true;
     } else if (status === 'incomplete') {
-      where.AND = [
-        {
-          OR: [
-            { studentProfile: { is: null } },
-            { studentProfile: { is: { isComplete: false } } },
-          ],
-        },
-      ];
+      andConditions.push({
+        OR: [
+          { studentProfile: { is: null } },
+          { studentProfile: { is: { isComplete: false } } },
+        ],
+      });
     }
 
     if (Object.keys(profileFilters).length > 0) {
-      where.studentProfile = { is: profileFilters };
+      andConditions.push({ studentProfile: { is: profileFilters } });
     }
 
-    const [total, users] = await Promise.all([
-      prisma.user.count({ where }),
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
+    }
+
+    const total = await withD1Retry(() => prisma.user.count({ where }));
+    const users = await withD1Retry(() =>
       prisma.user.findMany({
         where,
         orderBy: { createdAt: 'desc' },
@@ -729,17 +748,31 @@ adminRouter.get('/students', async (req, res) => {
               storageKey: true,
               mimeType: true,
             },
+            take: 1,
           },
         },
       }),
-    ]);
+    );
 
     const students = await Promise.all(
       users.map(async (u) => {
         const photo = u.documents[0];
-        const photoUrl = photo
-          ? await getSignedObjectUrl(photo.storageKey, photo.mimeType, 300)
-          : null;
+        let photoUrl: string | null = null;
+        if (photo?.storageKey && photo?.mimeType) {
+          try {
+            photoUrl = await getSignedObjectUrl(
+              photo.storageKey,
+              photo.mimeType,
+              300,
+            );
+          } catch (photoErr) {
+            console.warn(
+              `[Admin List Students] Photo URL skipped for ${u.id}:`,
+              photoErr,
+            );
+            photoUrl = null;
+          }
+        }
         return {
           id: u.id,
           studentRegId: u.studentRegId,
@@ -775,9 +808,9 @@ adminRouter.get('/students', async (req, res) => {
     });
   } catch (err) {
     console.error('[Admin List Students] Error:', err);
-    return res.status(500).json({
+    return res.status(503).json({
       success: false,
-      message: 'Failed to load student records.',
+      message: 'Unable to load student records. Please try again.',
     });
   }
 });
