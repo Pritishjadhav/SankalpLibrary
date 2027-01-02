@@ -165,20 +165,24 @@ export const studentProfileSchema = z
 
     preparingFor: z
       .string()
-      .min(1, 'Please select the examination you are preparing for.')
+      .trim()
       .refine(
-        (v) => (EXAM_OPTIONS as readonly string[]).includes(v),
+        (v) => !v || (EXAM_OPTIONS as readonly string[]).includes(v),
         'Please select a valid examination option.',
-      ),
+      )
+      .optional()
+      .or(z.literal('')),
     preparingForOther: z.string().trim().max(120).optional().or(z.literal('')),
 
     highestEducation: z
       .string()
-      .min(1, 'Please select your highest completed education.')
+      .trim()
       .refine(
-        (v) => (EDUCATION_OPTIONS as readonly string[]).includes(v),
+        (v) => !v || (EDUCATION_OPTIONS as readonly string[]).includes(v),
         'Please select a valid education option.',
-      ),
+      )
+      .optional()
+      .or(z.literal('')),
     highestEducationOther: z
       .string()
       .trim()
@@ -188,13 +192,15 @@ export const studentProfileSchema = z
     courseName: z
       .string()
       .trim()
-      .min(2, 'Please enter your course or degree name.')
-      .max(150, 'Course or degree name must not exceed 150 characters.'),
+      .max(150, 'Course or degree name must not exceed 150 characters.')
+      .optional()
+      .or(z.literal('')),
     institutionName: z
       .string()
       .trim()
-      .min(2, 'Please enter your school, college or university name.')
-      .max(180, 'Institution name must not exceed 180 characters.'),
+      .max(180, 'Institution name must not exceed 180 characters.')
+      .optional()
+      .or(z.literal('')),
     educationOngoing: z.boolean().default(false),
     completionYear: z
       .string()
@@ -223,36 +229,15 @@ export const studentProfileSchema = z
     }
 
     if (
-      (data.preparingFor === 'Other' ||
-        data.preparingFor === 'Other Competitive Examination' ||
-        data.preparingFor === 'Other / General Studies') &&
-      (!data.preparingForOther || data.preparingForOther.trim().length < 2)
+      data.completionYear &&
+      data.completionYear.trim().length > 0 &&
+      !isValidCompletionYearValue(data.completionYear, data.educationOngoing)
     ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['preparingForOther'],
-        message: 'Please enter your examination name.',
-      });
-    }
-
-    if (
-      data.highestEducation === 'Other' &&
-      (!data.highestEducationOther ||
-        data.highestEducationOther.trim().length < 2)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['highestEducationOther'],
-        message: 'Please specify your highest completed education.',
-      });
-    }
-
-    if (!isValidCompletionYearValue(data.completionYear, data.educationOngoing)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['completionYear'],
         message:
-          'Please enter a valid year of completion or indicate that your education is ongoing.',
+          'Please enter a valid 4-digit year of completion.',
       });
     }
   });

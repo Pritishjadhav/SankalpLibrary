@@ -508,16 +508,20 @@ studentRouter.put('/profile', async (req, res) => {
             ? stripControlChars(data.idOcrStatus)
             : null,
           idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
-          preparingFor: data.preparingFor,
+          preparingFor: data.preparingFor || '',
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
             : null,
-          highestEducation: data.highestEducation,
+          highestEducation: data.highestEducation || '',
           highestEducationOther: data.highestEducationOther
             ? stripControlChars(data.highestEducationOther)
             : null,
-          courseName: stripControlChars(data.courseName),
-          institutionName: stripControlChars(data.institutionName),
+          courseName: data.courseName
+            ? stripControlChars(data.courseName)
+            : null,
+          institutionName: data.institutionName
+            ? stripControlChars(data.institutionName)
+            : null,
           educationOngoing: Boolean(data.educationOngoing),
           completionYear: data.completionYear || null,
           privacyAcknowledged: data.privacyAcknowledged,
@@ -555,16 +559,20 @@ studentRouter.put('/profile', async (req, res) => {
             ? stripControlChars(data.idOcrStatus)
             : null,
           idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
-          preparingFor: data.preparingFor,
+          preparingFor: data.preparingFor || '',
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
             : null,
-          highestEducation: data.highestEducation,
+          highestEducation: data.highestEducation || '',
           highestEducationOther: data.highestEducationOther
             ? stripControlChars(data.highestEducationOther)
             : null,
-          courseName: stripControlChars(data.courseName),
-          institutionName: stripControlChars(data.institutionName),
+          courseName: data.courseName
+            ? stripControlChars(data.courseName)
+            : null,
+          institutionName: data.institutionName
+            ? stripControlChars(data.institutionName)
+            : null,
           educationOngoing: Boolean(data.educationOngoing),
           completionYear: data.completionYear || null,
           privacyAcknowledged: data.privacyAcknowledged,

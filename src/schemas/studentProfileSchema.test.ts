@@ -97,17 +97,28 @@ describe('studentProfileSchema', () => {
     ).toBe(true);
   });
 
-  it('enforces mandatory Section D examination and custom examination name', () => {
-    expect(
-      studentProfileSchema.safeParse({ ...baseValid, preparingFor: '' }).success,
-    ).toBe(false);
-    expect(
-      studentProfileSchema.safeParse({
-        ...baseValid,
-        preparingFor: 'Other',
-        preparingForOther: '',
-      }).success,
-    ).toBe(false);
+  it('allows Section D and Section E to be completely empty and still reaches 100% completion', () => {
+    const withoutDandE = {
+      ...baseValid,
+      preparingFor: '',
+      preparingForOther: '',
+      highestEducation: '',
+      highestEducationOther: '',
+      courseName: '',
+      institutionName: '',
+      educationOngoing: false,
+      completionYear: '',
+    };
+    expect(studentProfileSchema.safeParse(withoutDandE).success).toBe(true);
+    const completion = calculateProfileCompletion({
+      ...withoutDandE,
+      hasPhoto: true,
+      hasIdFront: true,
+    });
+    expect(completion).toEqual({ completionPercentage: 100, isComplete: true });
+  });
+
+  it('allows custom examination name when Other is selected and validates completionYear only when entered', () => {
     expect(
       studentProfileSchema.safeParse({
         ...baseValid,
@@ -115,16 +126,6 @@ describe('studentProfileSchema', () => {
         preparingForOther: 'State Civil Services',
       }).success,
     ).toBe(true);
-  });
-
-  it('enforces mandatory Section E educational fields and handles ongoing education', () => {
-    expect(
-      studentProfileSchema.safeParse({ ...baseValid, courseName: '' }).success,
-    ).toBe(false);
-    expect(
-      studentProfileSchema.safeParse({ ...baseValid, institutionName: '   ' })
-        .success,
-    ).toBe(false);
     expect(
       studentProfileSchema.safeParse({ ...baseValid, completionYear: '2099' })
         .success,
@@ -136,14 +137,5 @@ describe('studentProfileSchema', () => {
         completionYear: '',
       }).success,
     ).toBe(true);
-
-    const incomplete = calculateProfileCompletion({
-      ...baseValid,
-      courseName: '',
-      hasPhoto: true,
-      hasIdFront: true,
-    });
-    expect(incomplete.isComplete).toBe(false);
-    expect(incomplete.completionPercentage).toBeLessThan(100);
   });
 });

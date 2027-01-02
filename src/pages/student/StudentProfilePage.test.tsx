@@ -309,6 +309,8 @@ describe('StudentProfilePage popups', () => {
     expect(
       screen.getByText(/Section E – Educational Information/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/\(Optional\)/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/\(Optional\)/i).length).toBeGreaterThanOrEqual(
+      5,
+    );
   });
 });

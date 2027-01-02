@@ -1272,9 +1272,14 @@ export default function StudentProfilePage() {
 
             {/* Section D – Competitive Examination Preparation */}
             <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
-              <h2 className="text-base font-semibold text-[#29384C]">
-                Section D – Competitive Examination Preparation
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#29384C]">
+                  Section D – Competitive Examination Preparation
+                </h2>
+                <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
+                  Optional
+                </span>
+              </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
@@ -1284,7 +1289,9 @@ export default function StudentProfilePage() {
                     className="block text-sm font-medium text-[#29384C]"
                   >
                     Which examination are you preparing for?{' '}
-                    <span className="text-[#477BC4]">*</span>
+                    <span className="text-xs font-normal text-[#64748B]">
+                      (Optional)
+                    </span>
                   </label>
                   <Controller
                     name="preparingFor"
@@ -1293,7 +1300,7 @@ export default function StudentProfilePage() {
                       <CustomSelect
                         id="profile-exam"
                         labelId="profile-exam-label"
-                        value={field.value}
+                        value={field.value || ''}
                         onChange={field.onChange}
                         onBlur={field.onBlur}
                         options={EXAM_OPTIONS}
@@ -1318,7 +1325,9 @@ export default function StudentProfilePage() {
                       className="block text-sm font-medium text-[#29384C]"
                     >
                       Examination Name{' '}
-                      <span className="text-[#477BC4]">*</span>
+                      <span className="text-xs font-normal text-[#64748B]">
+                        (Optional)
+                      </span>
                     </label>
                     <input
                       id="profile-preparingForOther"
@@ -1344,9 +1353,14 @@ export default function StudentProfilePage() {
 
             {/* Section E – Educational Information */}
             <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
-              <h2 className="text-base font-semibold text-[#29384C]">
-                Section E – Educational Information
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-[#29384C]">
+                  Section E – Educational Information
+                </h2>
+                <span className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#64748B]">
+                  Optional
+                </span>
+              </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
@@ -1356,7 +1370,9 @@ export default function StudentProfilePage() {
                     className="block text-sm font-medium text-[#29384C]"
                   >
                     Highest Completed Education{' '}
-                    <span className="text-[#477BC4]">*</span>
+                    <span className="text-xs font-normal text-[#64748B]">
+                      (Optional)
+                    </span>
                   </label>
                   <Controller
                     name="highestEducation"
@@ -1365,7 +1381,7 @@ export default function StudentProfilePage() {
                       <CustomSelect
                         id="profile-edu"
                         labelId="profile-edu-label"
-                        value={field.value}
+                        value={field.value || ''}
                         onChange={field.onChange}
                         onBlur={field.onBlur}
                         options={EDUCATION_OPTIONS}
@@ -1387,7 +1403,10 @@ export default function StudentProfilePage() {
                       htmlFor="profile-eduOther"
                       className="block text-sm font-medium text-[#29384C]"
                     >
-                      Specify Education <span className="text-[#477BC4]">*</span>
+                      Specify Education{' '}
+                      <span className="text-xs font-normal text-[#64748B]">
+                        (Optional)
+                      </span>
                     </label>
                     <input
                       id="profile-eduOther"
@@ -1415,7 +1434,9 @@ export default function StudentProfilePage() {
                     className="block text-sm font-medium text-[#29384C]"
                   >
                     Course / Degree Name{' '}
-                    <span className="text-[#477BC4]">*</span>
+                    <span className="text-xs font-normal text-[#64748B]">
+                      (Optional)
+                    </span>
                   </label>
                   <input
                     id="profile-courseName"
@@ -1442,7 +1463,9 @@ export default function StudentProfilePage() {
                     className="block text-sm font-medium text-[#29384C]"
                   >
                     School / College / University Name{' '}
-                    <span className="text-[#477BC4]">*</span>
+                    <span className="text-xs font-normal text-[#64748B]">
+                      (Optional)
+                    </span>
                   </label>
                   <input
                     id="profile-institutionName"
@@ -1471,7 +1494,9 @@ export default function StudentProfilePage() {
                     {educationOngoing
                       ? 'Expected Year of Completion'
                       : 'Year of Completion'}{' '}
-                    <span className="text-[#477BC4]">*</span>
+                    <span className="text-xs font-normal text-[#64748B]">
+                      (Optional)
+                    </span>
                   </label>
                   <div className="mt-1.5 flex flex-col gap-3 sm:flex-row sm:items-center">
                     <input

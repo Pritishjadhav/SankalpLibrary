@@ -442,7 +442,7 @@ bookingRouter.post('/preview', async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          'Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat.',
+          'Please complete your profile, including your photograph, identity verification and required details, before booking a seat.',
         completionPercentage: profileEval.completionPercentage,
         missingFields: profileEval.missingFields,
       });
@@ -633,7 +633,7 @@ bookingRouter.post('/hold', async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          'Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat.',
+          'Please complete your profile, including your photograph, identity verification and required details, before booking a seat.',
         completionPercentage: profileEval.completionPercentage,
         missingFields: profileEval.missingFields,
       });

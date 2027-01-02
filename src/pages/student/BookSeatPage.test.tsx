@@ -432,7 +432,7 @@ describe('BookSeatPage start date and billing', () => {
 
     expect(
       await screen.findByText(
-        /Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat\./i,
+        /Please complete your profile, including your photograph, identity verification and required details, before booking a seat\./i,
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(/68% complete/i)).toBeInTheDocument();

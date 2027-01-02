@@ -55,24 +55,6 @@ export function isCompletionYearValid(
 export function calculateProfileCompletionDetailed(
   input: ProfileCompletionInput,
 ): ProfileCompletionDetails {
-  const hasExamOther =
-    input.preparingFor === 'Other' ||
-    input.preparingFor === 'Other Competitive Examination';
-  const examComplete =
-    Boolean(input.preparingFor?.trim()) &&
-    (!hasExamOther || Boolean(input.preparingForOther?.trim()));
-
-  const hasEduOther = input.highestEducation === 'Other';
-  const highestEduComplete =
-    Boolean(input.highestEducation?.trim()) &&
-    (!hasEduOther || Boolean(input.highestEducationOther?.trim()));
-  const courseComplete = Boolean(input.courseName?.trim());
-  const institutionComplete = Boolean(input.institutionName?.trim());
-  const yearComplete = isCompletionYearValid(
-    input.completionYear,
-    input.educationOngoing,
-  );
-
   const idType = (input.idProofType || '').trim();
   const idTypeComplete =
     Boolean(idType) &&
@@ -94,11 +76,6 @@ export function calculateProfileCompletionDetailed(
     { key: 'District', ok: Boolean(input.district?.trim()) },
     { key: 'State', ok: Boolean(input.state?.trim()) },
     { key: 'PIN Code', ok: Boolean(input.pinCode?.trim()) },
-    { key: 'Competitive Examination Preparation', ok: examComplete },
-    { key: 'Highest Completed Education', ok: highestEduComplete },
-    { key: 'Course / Degree Name', ok: courseComplete },
-    { key: 'School / College / University Name', ok: institutionComplete },
-    { key: 'Year of Completion / Ongoing Status', ok: yearComplete },
     { key: 'Privacy Consent', ok: Boolean(input.privacyAcknowledged) },
   ];
 
@@ -132,15 +109,6 @@ export function calculateProfileCompletionDetailed(
     {
       name: 'Identity Verification Document',
       ok: Boolean(input.hasIdFront) && idTypeComplete,
-    },
-    { name: 'Competitive Examination Preparation', ok: examComplete },
-    {
-      name: 'Educational Information',
-      ok:
-        highestEduComplete &&
-        courseComplete &&
-        institutionComplete &&
-        yearComplete,
     },
     { name: 'Privacy Consent', ok: Boolean(input.privacyAcknowledged) },
   ];
