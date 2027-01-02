@@ -11,6 +11,8 @@
     "dev:server": "tsx watch server/index.ts",
     "prebuild": "npm run generate:logo",
     "build": "DATABASE_URL=file:./prisma/dev.db npx prisma generate && tsc -b && vite build",
+    "typecheck": "tsc -b && tsc -p tsconfig.server.json",
+    "typecheck:server": "tsc -p tsconfig.server.json",
     "db:migrate:deploy": "prisma migrate deploy",
     "start": "NODE_ENV=production tsx server/index.ts",
     "lint": "oxlint",

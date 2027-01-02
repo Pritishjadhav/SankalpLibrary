@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -647,6 +648,13 @@ bookingRouter.post('/hold', async (req, res) => {
       });
     }
 
+    if (!student?.studentProfile) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please complete your student profile before booking a seat.',
+      });
+    }
+
     const eligibility = checkGenderEligibility(
       student.studentProfile.gender,
       hall.genderEligibility,
@@ -802,7 +810,8 @@ bookingRouter.post('/hold', async (req, res) => {
             totalMembershipFeePaise:
               holdRangeBilling?.totalMembershipFeePaise ??
               billing.baseFeePaise + billing.extraChargesPaise,
-            monthBreakdown: holdRangeBilling?.monthBreakdown ?? [],
+            monthBreakdown: (holdRangeBilling?.monthBreakdown ??
+              []) as unknown as Prisma.InputJsonValue,
             admissionType,
             depositVerificationStatus,
             planStartDate: billing.planStartDate,
@@ -849,10 +858,15 @@ bookingRouter.post('/hold', async (req, res) => {
       return created;
     });
 
+    const bookingWithHallSeat = booking as typeof booking & {
+      hall: { name: string };
+      seat: { seatNumber: string };
+    };
+
     await createNotification({
       userId,
       title: 'Temporary Seat Reservation Created',
-      message: `${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}. Total payable: ${formatInr(booking.totalPayablePaise)}.`,
+      message: `${bookingWithHallSeat.hall.name}, Seat ${bookingWithHallSeat.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}. Total payable: ${formatInr(booking.totalPayablePaise)}.`,
       type: 'CHECKOUT_HOLD',
       linkUrl: '/student/bookings',
       bookingId: booking.id,
@@ -863,7 +877,7 @@ bookingRouter.post('/hold', async (req, res) => {
       title: carryForwardDeposit
         ? 'Membership Renewal Reservation Initiated'
         : 'New Seat Reservation Created',
-      message: `${student.fullName} reserved ${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}.`,
+      message: `${student.fullName} reserved ${bookingWithHallSeat.hall.name}, Seat ${bookingWithHallSeat.seat.seatNumber} (${booking.bookingCode}) for ${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate.toISOString().slice(0, 10)}.`,
       type: carryForwardDeposit ? 'RENEWAL_REQUESTED' : 'NEW_BOOKING',
       linkUrl: `/admin/bookings/${booking.id}`,
       bookingId: booking.id,
@@ -1811,7 +1825,8 @@ bookingRouter.post('/renew', async (req, res) => {
             extraDays: rangeBilling?.extraDays ?? 0,
             extraChargesPaise: rangeBilling?.extraChargesPaise ?? 0,
             fullMonths: rangeBilling?.fullMonths ?? pricing.plan.durationValue,
-            monthBreakdown: rangeBilling?.monthBreakdown ?? [],
+            monthBreakdown: (rangeBilling?.monthBreakdown ??
+              []) as unknown as Prisma.InputJsonValue,
             planName: rangeBilling
               ? `Calendar Membership (${rangeBilling.totalDays} days)`
               : pricing.plan.name,
@@ -1843,10 +1858,15 @@ bookingRouter.post('/renew', async (req, res) => {
       return created;
     });
 
+    const renewalBookingWithHallSeat = booking as typeof booking & {
+      hall: { name: string };
+      seat: { seatNumber: string };
+    };
+
     await createNotification({
       userId,
       title: 'Renewal Request Initiated',
-      message: `Renewal for ${booking.hall.name}, Seat ${booking.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes. Upload payment proof to complete renewal.`,
+      message: `Renewal for ${renewalBookingWithHallSeat.hall.name}, Seat ${renewalBookingWithHallSeat.seat.seatNumber} (${booking.bookingCode}) is held for ${holdMinutes} minutes. Upload payment proof to complete renewal.`,
       type: 'RENEWAL_REQUESTED',
       linkUrl: '/student/renew',
       bookingId: booking.id,
@@ -1855,7 +1875,7 @@ bookingRouter.post('/renew', async (req, res) => {
 
     await notifyActiveAdmins({
       title: 'Membership Renewal Request Submitted',
-      message: `${req.authUser!.fullName} initiated membership renewal (${booking.bookingCode}) for ${booking.hall.name}, Seat ${booking.seat.seatNumber}.`,
+      message: `${req.authUser!.fullName} initiated membership renewal (${booking.bookingCode}) for ${renewalBookingWithHallSeat.hall.name}, Seat ${renewalBookingWithHallSeat.seat.seatNumber}.`,
       type: 'RENEWAL_REQUESTED',
       linkUrl: '/admin/payments',
       bookingId: booking.id,

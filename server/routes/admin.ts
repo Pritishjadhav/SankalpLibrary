@@ -834,6 +834,7 @@ adminRouter.get('/students/:id', async (req, res) => {
             id: true,
             kind: true,
             idProofType: true,
+            idProofName: true,
             originalName: true,
             mimeType: true,
             sizeBytes: true,

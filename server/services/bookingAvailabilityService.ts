@@ -469,7 +469,10 @@ export async function getHallSeatAvailability(params: {
         const photoUrl = photoDoc
           ? await getSignedObjectUrl(photoDoc.storageKey, photoDoc.mimeType, 300)
           : null;
-        const payments = Array.isArray(b.payments) ? b.payments : [];
+        const payments = (Array.isArray(b.payments) ? b.payments : []) as Array<{
+          id: string;
+          _count?: { proofs?: number };
+        }>;
         occupant = {
           bookingId: b.id,
           bookingCode: b.bookingCode,
@@ -518,7 +521,8 @@ export async function getHallSeatAvailability(params: {
 
   const upcomingConfirmedBookings: UpcomingConfirmedBookingSummary[] =
     upcomingConfirmedRows
-      .filter((r) => {
+      .filter((r): r is typeof r & { booking: NonNullable<typeof r.booking> } => {
+        if (!r.booking) return false;
         if (
           !requestedSlot ||
           !hall.allowSharedSlotBooking ||
@@ -528,19 +532,22 @@ export async function getHallSeatAvailability(params: {
         }
         return doTimeSlotsOverlap(requestedSlot, r.timeSlot);
       })
-      .map((r) => ({
-        bookingId: r.booking.id,
-        bookingCode: r.booking.bookingCode,
-        seatId: r.seat.id,
-        seatNumber: r.seat.seatNumber,
-        studentName: r.booking.student.fullName,
-        studentRegId: r.booking.student.studentRegId,
-        slotName: r.timeSlot.name,
-        startDate: r.booking.startDate.toISOString().slice(0, 10),
-        endDate: r.booking.endDate.toISOString().slice(0, 10),
-        paymentStatus: r.booking.paymentStatus,
-        depositVerificationStatus: r.booking.depositVerificationStatus,
-      }));
+      .map((r) => {
+        const booking = r.booking!;
+        return {
+          bookingId: booking.id,
+          bookingCode: booking.bookingCode,
+          seatId: r.seat.id,
+          seatNumber: r.seat.seatNumber,
+          studentName: booking.student.fullName,
+          studentRegId: booking.student.studentRegId,
+          slotName: r.timeSlot.name,
+          startDate: booking.startDate.toISOString().slice(0, 10),
+          endDate: booking.endDate.toISOString().slice(0, 10),
+          paymentStatus: booking.paymentStatus,
+          depositVerificationStatus: booking.depositVerificationStatus,
+        };
+      });
 
   return {
     hall,

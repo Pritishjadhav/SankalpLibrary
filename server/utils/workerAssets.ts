@@ -5,14 +5,16 @@ export interface WorkerAssetsBinding {
 }
 
 const workerAssetsStorage = new AsyncLocalStorage<WorkerAssetsBinding>();
+let latestWorkerAssets: WorkerAssetsBinding | undefined;
 
 export function runWithWorkerAssets<T>(
   assets: WorkerAssetsBinding,
   fn: () => Promise<T>,
 ): Promise<T> {
+  latestWorkerAssets = assets;
   return workerAssetsStorage.run(assets, fn);
 }
 
 export function getWorkerAssets(): WorkerAssetsBinding | undefined {
-  return workerAssetsStorage.getStore();
+  return workerAssetsStorage.getStore() ?? latestWorkerAssets;
 }

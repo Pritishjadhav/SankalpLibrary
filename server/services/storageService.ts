@@ -22,12 +22,18 @@ export interface WorkerR2Bucket {
 }
 
 const workerR2Storage = new AsyncLocalStorage<WorkerR2Bucket>();
+let latestWorkerR2: WorkerR2Bucket | undefined;
 
 export function runWithWorkerR2<T>(
   bucket: WorkerR2Bucket,
   fn: () => Promise<T>,
 ): Promise<T> {
+  latestWorkerR2 = bucket;
   return workerR2Storage.run(bucket, fn);
+}
+
+function getWorkerR2(): WorkerR2Bucket | undefined {
+  return workerR2Storage.getStore() ?? latestWorkerR2;
 }
 
 const LOCAL_STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
@@ -117,7 +123,7 @@ export async function storePrivateObject(params: {
         : `students/${params.userId}`;
   const storageKey = `${folder}/${params.kind.toLowerCase()}-${randomId}.${params.extension}`;
 
-  const r2 = workerR2Storage.getStore();
+  const r2 = getWorkerR2();
   if (r2) {
     await r2.put(storageKey, params.buffer, {
       httpMetadata: { contentType: params.mimeType },
@@ -151,7 +157,7 @@ export async function getSignedObjectUrl(
   mimeType: string,
   ttlSeconds = 300,
 ): Promise<string> {
-  const r2 = workerR2Storage.getStore();
+  const r2 = getWorkerR2();
   if (r2) {
     const token = signFileToken({ storageKey, mimeType }, ttlSeconds);
     return `/api/files/${token}`;
@@ -184,7 +190,7 @@ export async function readLocalPrivateObject(
 export async function readPrivateObjectBuffer(
   storageKey: string,
 ): Promise<Buffer> {
-  const r2 = workerR2Storage.getStore();
+  const r2 = getWorkerR2();
   if (r2) {
     const obj = await r2.get(storageKey);
     if (!obj) {
@@ -212,7 +218,7 @@ export async function readPrivateObjectBuffer(
 }
 
 export async function deletePrivateObject(storageKey: string): Promise<void> {
-  const r2 = workerR2Storage.getStore();
+  const r2 = getWorkerR2();
   if (r2) {
     await r2.delete(storageKey);
     return;

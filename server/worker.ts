@@ -54,9 +54,26 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname.startsWith('/api/')) {
-      return runWithBindings(env, () =>
-        expressHandler.fetch(request, env, ctx),
-      );
+      try {
+        return await runWithBindings(env, () =>
+          expressHandler.fetch(request, env, ctx),
+        );
+      } catch (err) {
+        console.error('[Worker Fetch] Unhandled API error:', err);
+        return new Response(
+          JSON.stringify({
+            success: false,
+            message: 'Internal server error. Please try again.',
+          }),
+          {
+            status: 500,
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+            },
+          },
+        );
+      }
     }
 
     return env.ASSETS.fetch(request);

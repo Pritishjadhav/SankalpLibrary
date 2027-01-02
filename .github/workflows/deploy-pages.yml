@@ -36,8 +36,8 @@ jobs:
           DATABASE_URL: file:./prisma/dev.db
         run: npx prisma generate
 
-      - name: Type check
-        run: npx tsc --noEmit
+      - name: Type check (Frontend & Backend)
+        run: npm run typecheck
 
       - name: Lint
         run: npm run lint
