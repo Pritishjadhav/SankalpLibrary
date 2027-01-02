@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { normalizeIndianMobile } from '../../src/schemas/enquirySchema';
 import {
+  studentProfileDraftSchema,
   studentProfileSchema,
 } from '../../src/schemas/studentProfileSchema';
 import { prisma } from '../db/prisma';
@@ -10,7 +11,10 @@ import {
   requireRole,
   requireSameOrigin,
 } from '../middleware/auth';
-import { calculateProfileCompletion } from '../services/profileCompletionService';
+import {
+  calculateProfileCompletion,
+  calculateProfileCompletionDetailed,
+} from '../services/profileCompletionService';
 import {
   deletePrivateObject,
   readPrivateObjectBuffer,
@@ -46,6 +50,7 @@ const DOC_MIME_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/jpg': 'jpg',
   'image/png': 'png',
+  'image/webp': 'webp',
   'application/pdf': 'pdf',
 };
 
@@ -72,6 +77,7 @@ async function buildStudentProfileResponse(userId: string) {
       id: string;
       kind: string;
       idProofType: string | null;
+      idProofName: string | null;
       originalName: string;
       mimeType: string;
       sizeBytes: number;
@@ -92,6 +98,7 @@ async function buildStudentProfileResponse(userId: string) {
       id: doc.id,
       kind: doc.kind,
       idProofType: doc.idProofType,
+      idProofName: doc.idProofName,
       originalName: doc.originalName,
       mimeType: doc.mimeType,
       sizeBytes: doc.sizeBytes,
@@ -100,6 +107,21 @@ async function buildStudentProfileResponse(userId: string) {
       updatedAt: doc.updatedAt,
     };
   }
+
+  const kinds = new Set(user.documents.map((d) => d.kind));
+  const p = user.studentProfile;
+  const completion = p
+    ? calculateProfileCompletionDetailed({
+        ...p,
+        hasPhoto: kinds.has('PHOTO'),
+        hasIdFront: kinds.has('ID_FRONT'),
+        hasIdBack: kinds.has('ID_BACK'),
+      })
+    : calculateProfileCompletionDetailed({
+        hasPhoto: kinds.has('PHOTO'),
+        hasIdFront: kinds.has('ID_FRONT'),
+        hasIdBack: kinds.has('ID_BACK'),
+      });
 
   return {
     user: {
@@ -111,6 +133,7 @@ async function buildStudentProfileResponse(userId: string) {
       updatedAt: user.updatedAt,
     },
     profile: user.studentProfile,
+    completion,
     documents: {
       photo: docsMap.PHOTO ?? null,
       idFront: docsMap.ID_FRONT ?? null,
@@ -141,14 +164,7 @@ studentRouter.get('/profile', async (req, res) => {
 studentRouter.post('/upload', upload.single('file'), async (req, res) => {
   try {
     const kindRaw = String(req.body?.kind || '').toUpperCase();
-    if (kindRaw === 'ID_FRONT' || kindRaw === 'ID_BACK') {
-      return res.status(400).json({
-        success: false,
-        message:
-          'Identity verification document uploads are disabled and no longer required.',
-      });
-    }
-    if (kindRaw !== 'PHOTO') {
+    if (kindRaw !== 'PHOTO' && kindRaw !== 'ID_FRONT' && kindRaw !== 'ID_BACK') {
       return res.status(400).json({
         success: false,
         message: 'Invalid document kind.',
@@ -171,13 +187,17 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
         message:
           kindRaw === 'PHOTO'
             ? 'Profile photo must be a valid JPG, JPEG, PNG, or WebP image (max 5 MB).'
-            : 'Identity document must be a valid JPG, JPEG, PNG, or PDF file (max 5 MB).',
+            : 'Identity document must be a valid JPG, JPEG, PNG, WebP, or PDF file (max 5 MB).',
       });
     }
 
     const idProofType =
       kindRaw !== 'PHOTO' && typeof req.body?.idProofType === 'string'
-        ? req.body.idProofType.trim()
+        ? stripControlChars(req.body.idProofType.trim()).slice(0, 80) || null
+        : null;
+    const idProofName =
+      kindRaw !== 'PHOTO' && typeof req.body?.idProofName === 'string'
+        ? stripControlChars(req.body.idProofName.trim()).slice(0, 120) || null
         : null;
 
     const userId = req.authUser!.id;
@@ -202,6 +222,7 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
       where: { userId_kind: { userId, kind: kindRaw } },
       update: {
         idProofType,
+        idProofName,
         storageKey,
         originalName: stripControlChars(file.originalname).slice(0, 150),
         mimeType: file.mimetype,
@@ -211,6 +232,7 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
         userId,
         kind: kindRaw,
         idProofType,
+        idProofName,
         storageKey,
         originalName: stripControlChars(file.originalname).slice(0, 150),
         mimeType: file.mimetype,
@@ -410,6 +432,13 @@ studentRouter.put('/profile', async (req, res) => {
         message: 'Please upload your profile photograph before saving.',
       });
     }
+    if (!kinds.has('ID_FRONT')) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Please upload or capture your identity verification document before saving.',
+      });
+    }
 
     // Check duplicate email if email is being updated
     if (data.email !== req.authUser!.email) {
@@ -465,6 +494,20 @@ studentRouter.put('/profile', async (req, res) => {
           state: stripControlChars(data.state),
           pinCode: data.pinCode,
           ...(data.idProofType ? { idProofType: data.idProofType } : {}),
+          detectedIdProofType: data.detectedIdProofType
+            ? stripControlChars(data.detectedIdProofType)
+            : null,
+          idProofName:
+            data.idProofType === 'Other' && data.idProofName
+              ? stripControlChars(data.idProofName)
+              : null,
+          idDetectionStatus: data.idDetectionStatus
+            ? stripControlChars(data.idDetectionStatus)
+            : null,
+          idOcrStatus: data.idOcrStatus
+            ? stripControlChars(data.idOcrStatus)
+            : null,
+          idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
           preparingFor: data.preparingFor,
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
@@ -473,12 +516,9 @@ studentRouter.put('/profile', async (req, res) => {
           highestEducationOther: data.highestEducationOther
             ? stripControlChars(data.highestEducationOther)
             : null,
-          courseName: data.courseName
-            ? stripControlChars(data.courseName)
-            : null,
-          institutionName: data.institutionName
-            ? stripControlChars(data.institutionName)
-            : null,
+          courseName: stripControlChars(data.courseName),
+          institutionName: stripControlChars(data.institutionName),
+          educationOngoing: Boolean(data.educationOngoing),
           completionYear: data.completionYear || null,
           privacyAcknowledged: data.privacyAcknowledged,
           privacyAcknowledgedAt: new Date(),
@@ -501,6 +541,20 @@ studentRouter.put('/profile', async (req, res) => {
           state: stripControlChars(data.state),
           pinCode: data.pinCode,
           idProofType: data.idProofType || '',
+          detectedIdProofType: data.detectedIdProofType
+            ? stripControlChars(data.detectedIdProofType)
+            : null,
+          idProofName:
+            data.idProofType === 'Other' && data.idProofName
+              ? stripControlChars(data.idProofName)
+              : null,
+          idDetectionStatus: data.idDetectionStatus
+            ? stripControlChars(data.idDetectionStatus)
+            : null,
+          idOcrStatus: data.idOcrStatus
+            ? stripControlChars(data.idOcrStatus)
+            : null,
+          idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
           preparingFor: data.preparingFor,
           preparingForOther: data.preparingForOther
             ? stripControlChars(data.preparingForOther)
@@ -509,12 +563,9 @@ studentRouter.put('/profile', async (req, res) => {
           highestEducationOther: data.highestEducationOther
             ? stripControlChars(data.highestEducationOther)
             : null,
-          courseName: data.courseName
-            ? stripControlChars(data.courseName)
-            : null,
-          institutionName: data.institutionName
-            ? stripControlChars(data.institutionName)
-            : null,
+          courseName: stripControlChars(data.courseName),
+          institutionName: stripControlChars(data.institutionName),
+          educationOngoing: Boolean(data.educationOngoing),
           completionYear: data.completionYear || null,
           privacyAcknowledged: data.privacyAcknowledged,
           privacyAcknowledgedAt: new Date(),
@@ -565,6 +616,207 @@ studentRouter.put('/profile', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to save your profile. Please try again.',
+    });
+  }
+});
+
+studentRouter.put('/profile/draft', async (req, res) => {
+  const parsed = studentProfileDraftSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please review the entered draft fields and try again.',
+      errors: parsed.error.flatten().fieldErrors,
+    });
+  }
+
+  const data = parsed.data;
+  const userId = req.authUser!.id;
+
+  try {
+    const docs = await prisma.studentDocument.findMany({ where: { userId } });
+    const kinds = new Set(docs.map((d) => d.kind));
+
+    const effectiveEmail =
+      data.email && data.email.includes('@')
+        ? data.email
+        : req.authUser!.email;
+
+    const normalizedMobile =
+      data.mobileNumber && /^[6-9]\d{9}$/.test(normalizeIndianMobile(data.mobileNumber))
+        ? `+91 ${normalizeIndianMobile(data.mobileNumber)}`
+        : data.mobileNumber || '';
+    const rawWa = data.whatsappSameAsMobile
+      ? data.mobileNumber || ''
+      : data.whatsappNumber || '';
+    const normalizedWhatsapp =
+      rawWa && /^[6-9]\d{9}$/.test(normalizeIndianMobile(rawWa))
+        ? `+91 ${normalizeIndianMobile(rawWa)}`
+        : rawWa;
+
+    const parsedDob =
+      data.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(data.dateOfBirth)
+        ? new Date(`${data.dateOfBirth}T00:00:00.000Z`)
+        : null;
+
+    const completion = calculateProfileCompletion({
+      fullName: data.fullName || req.authUser!.fullName,
+      gender: data.gender || '',
+      dateOfBirth: parsedDob,
+      email: effectiveEmail,
+      mobileNumber: normalizedMobile,
+      whatsappNumber: normalizedWhatsapp,
+      residentialAddress: data.residentialAddress || '',
+      villageCity: data.villageCity || '',
+      taluka: data.taluka || '',
+      district: data.district || '',
+      state: data.state || '',
+      pinCode: data.pinCode || '',
+      idProofType: data.idProofType || '',
+      idProofName: data.idProofName || '',
+      preparingFor: data.preparingFor || '',
+      preparingForOther: data.preparingForOther || '',
+      highestEducation: data.highestEducation || '',
+      highestEducationOther: data.highestEducationOther || '',
+      courseName: data.courseName || '',
+      institutionName: data.institutionName || '',
+      completionYear: data.completionYear || '',
+      educationOngoing: Boolean(data.educationOngoing),
+      privacyAcknowledged: Boolean(data.privacyAcknowledged),
+      hasPhoto: kinds.has('PHOTO'),
+      hasIdFront: kinds.has('ID_FRONT'),
+      hasIdBack: kinds.has('ID_BACK'),
+    });
+
+    await prisma.studentProfile.upsert({
+      where: { userId },
+      update: {
+        ...(data.fullName ? { fullName: stripControlChars(data.fullName) } : {}),
+        ...(data.gender !== undefined ? { gender: data.gender } : {}),
+        ...(parsedDob ? { dateOfBirth: parsedDob } : {}),
+        ...(normalizedMobile ? { mobileNumber: normalizedMobile } : {}),
+        whatsappSameAsMobile: Boolean(data.whatsappSameAsMobile),
+        ...(normalizedWhatsapp ? { whatsappNumber: normalizedWhatsapp } : {}),
+        ...(data.residentialAddress !== undefined
+          ? { residentialAddress: stripControlChars(data.residentialAddress) }
+          : {}),
+        ...(data.villageCity !== undefined
+          ? { villageCity: stripControlChars(data.villageCity) }
+          : {}),
+        ...(data.taluka !== undefined
+          ? { taluka: stripControlChars(data.taluka) }
+          : {}),
+        ...(data.district !== undefined
+          ? { district: stripControlChars(data.district) }
+          : {}),
+        ...(data.state !== undefined
+          ? { state: stripControlChars(data.state) }
+          : {}),
+        ...(data.pinCode !== undefined ? { pinCode: data.pinCode } : {}),
+        ...(data.idProofType !== undefined
+          ? { idProofType: data.idProofType }
+          : {}),
+        detectedIdProofType: data.detectedIdProofType
+          ? stripControlChars(data.detectedIdProofType)
+          : null,
+        idProofName:
+          data.idProofType === 'Other' && data.idProofName
+            ? stripControlChars(data.idProofName)
+            : null,
+        idDetectionStatus: data.idDetectionStatus
+          ? stripControlChars(data.idDetectionStatus)
+          : null,
+        idOcrStatus: data.idOcrStatus
+          ? stripControlChars(data.idOcrStatus)
+          : null,
+        idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
+        ...(data.preparingFor !== undefined
+          ? { preparingFor: data.preparingFor }
+          : {}),
+        preparingForOther: data.preparingForOther
+          ? stripControlChars(data.preparingForOther)
+          : null,
+        ...(data.highestEducation !== undefined
+          ? { highestEducation: data.highestEducation }
+          : {}),
+        highestEducationOther: data.highestEducationOther
+          ? stripControlChars(data.highestEducationOther)
+          : null,
+        courseName: data.courseName
+          ? stripControlChars(data.courseName)
+          : null,
+        institutionName: data.institutionName
+          ? stripControlChars(data.institutionName)
+          : null,
+        educationOngoing: Boolean(data.educationOngoing),
+        completionYear: data.completionYear || null,
+        privacyAcknowledged: Boolean(data.privacyAcknowledged),
+        completionPercentage: completion.completionPercentage,
+        isComplete: false, // Drafts are never marked as completed
+      },
+      create: {
+        userId,
+        fullName: stripControlChars(data.fullName || req.authUser!.fullName),
+        gender: data.gender || '',
+        dateOfBirth: parsedDob,
+        email: effectiveEmail,
+        mobileNumber: normalizedMobile,
+        whatsappSameAsMobile: Boolean(data.whatsappSameAsMobile),
+        whatsappNumber: normalizedWhatsapp,
+        residentialAddress: stripControlChars(data.residentialAddress || ''),
+        villageCity: stripControlChars(data.villageCity || ''),
+        taluka: stripControlChars(data.taluka || ''),
+        district: stripControlChars(data.district || ''),
+        state: stripControlChars(data.state || ''),
+        pinCode: data.pinCode || '',
+        idProofType: data.idProofType || '',
+        detectedIdProofType: data.detectedIdProofType
+          ? stripControlChars(data.detectedIdProofType)
+          : null,
+        idProofName:
+          data.idProofType === 'Other' && data.idProofName
+            ? stripControlChars(data.idProofName)
+            : null,
+        idDetectionStatus: data.idDetectionStatus
+          ? stripControlChars(data.idDetectionStatus)
+          : null,
+        idOcrStatus: data.idOcrStatus
+          ? stripControlChars(data.idOcrStatus)
+          : null,
+        idConfirmedByStudent: Boolean(data.idConfirmedByStudent),
+        preparingFor: data.preparingFor || '',
+        preparingForOther: data.preparingForOther
+          ? stripControlChars(data.preparingForOther)
+          : null,
+        highestEducation: data.highestEducation || '',
+        highestEducationOther: data.highestEducationOther
+          ? stripControlChars(data.highestEducationOther)
+          : null,
+        courseName: data.courseName
+          ? stripControlChars(data.courseName)
+          : null,
+        institutionName: data.institutionName
+          ? stripControlChars(data.institutionName)
+          : null,
+        educationOngoing: Boolean(data.educationOngoing),
+        completionYear: data.completionYear || null,
+        privacyAcknowledged: Boolean(data.privacyAcknowledged),
+        completionPercentage: completion.completionPercentage,
+        isComplete: false,
+      },
+    });
+
+    const payload = await buildStudentProfileResponse(userId);
+    return res.status(200).json({
+      success: true,
+      message: 'Draft saved. Complete all required fields to reach 100%.',
+      ...payload,
+    });
+  } catch (err) {
+    console.error('[Student Save Draft] Error:', err);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to save draft. Please try again.',
     });
   }
 });

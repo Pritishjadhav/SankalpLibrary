@@ -41,18 +41,26 @@ describe('studentProfileSchema', () => {
     state: 'Maharashtra',
     pinCode: '410505',
     idProofType: 'PAN Card',
+    idProofName: '',
     preparingFor: 'MPSC',
     preparingForOther: '',
     highestEducation: 'Undergraduate Degree',
     highestEducationOther: '',
     courseName: 'B.Sc.',
     institutionName: 'Savitribai Phule Pune University',
+    educationOngoing: false,
     completionYear: '2024',
     privacyAcknowledged: true,
   };
 
-  it('accepts valid complete student profile', () => {
+  it('accepts valid complete student profile and calculates 100% completion', () => {
     expect(studentProfileSchema.safeParse(baseValid).success).toBe(true);
+    const completion = calculateProfileCompletion({
+      ...baseValid,
+      hasPhoto: true,
+      hasIdFront: true,
+    });
+    expect(completion).toEqual({ completionPercentage: 100, isComplete: true });
   });
 
   it('rejects future date of birth and invalid Indian PIN code', () => {
@@ -69,13 +77,73 @@ describe('studentProfileSchema', () => {
     expect(badPinRes.success).toBe(false);
   });
 
-  it('accepts valid complete student profile without idProofType and calculates 100% completion', () => {
-    const withoutId = { ...baseValid, idProofType: '' };
-    expect(studentProfileSchema.safeParse(withoutId).success).toBe(true);
-    const completion = calculateProfileCompletion({
-      ...withoutId,
+  it('enforces mandatory identity document type and idProofName when Other', () => {
+    expect(
+      studentProfileSchema.safeParse({ ...baseValid, idProofType: '' }).success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({
+        ...baseValid,
+        idProofType: 'Other',
+        idProofName: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({
+        ...baseValid,
+        idProofType: 'Other',
+        idProofName: 'Voter ID Card',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('enforces mandatory Section D examination and custom examination name', () => {
+    expect(
+      studentProfileSchema.safeParse({ ...baseValid, preparingFor: '' }).success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({
+        ...baseValid,
+        preparingFor: 'Other',
+        preparingForOther: '',
+      }).success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({
+        ...baseValid,
+        preparingFor: 'Other',
+        preparingForOther: 'State Civil Services',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('enforces mandatory Section E educational fields and handles ongoing education', () => {
+    expect(
+      studentProfileSchema.safeParse({ ...baseValid, courseName: '' }).success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({ ...baseValid, institutionName: '   ' })
+        .success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({ ...baseValid, completionYear: '2099' })
+        .success,
+    ).toBe(false);
+    expect(
+      studentProfileSchema.safeParse({
+        ...baseValid,
+        educationOngoing: true,
+        completionYear: '',
+      }).success,
+    ).toBe(true);
+
+    const incomplete = calculateProfileCompletion({
+      ...baseValid,
+      courseName: '',
       hasPhoto: true,
+      hasIdFront: true,
     });
-    expect(completion).toEqual({ completionPercentage: 100, isComplete: true });
+    expect(incomplete.isComplete).toBe(false);
+    expect(incomplete.completionPercentage).toBeLessThan(100);
   });
 });

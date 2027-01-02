@@ -21,6 +21,7 @@ interface DocumentMeta {
   originalName: string;
   mimeType: string;
   sizeBytes: number;
+  updatedAt?: string;
 }
 
 interface PreviewModalState {
@@ -91,6 +92,11 @@ interface AdminStudentDetailResponse {
       state: string;
       pinCode: string;
       idProofType: string;
+      detectedIdProofType?: string | null;
+      idProofName?: string | null;
+      idDetectionStatus?: string | null;
+      idOcrStatus?: string | null;
+      idConfirmedByStudent?: boolean;
       preparingFor: string;
       preparingForOther: string | null;
       highestEducation: string;
@@ -98,13 +104,26 @@ interface AdminStudentDetailResponse {
       courseName: string | null;
       institutionName: string | null;
       completionYear: string | null;
+      educationOngoing?: boolean;
       completionPercentage: number;
       isComplete: boolean;
       createdAt: string;
       updatedAt: string;
     } | null;
+    completion?: {
+      completionPercentage: number;
+      isComplete: boolean;
+      completedSections: string[];
+      incompleteSections: string[];
+      missingFields: string[];
+    };
     identityDocuments: {
       idProofType: string | null;
+      detectedIdProofType?: string | null;
+      idProofName?: string | null;
+      idDetectionStatus?: string | null;
+      idOcrStatus?: string | null;
+      idConfirmedByStudent?: boolean;
       front: DocumentMeta | null;
       back: DocumentMeta | null;
     };
@@ -446,12 +465,49 @@ export default function AdminStudentDetailPage() {
                   <h3 className="text-base font-semibold text-[#29384C]">
                     Identity Verification
                   </h3>
-                  <p className="mt-1 text-xs text-[#64748B]">
-                    Document Type:{' '}
-                    <span className="font-semibold text-[#29384C]">
-                      {idProofType || 'Not Uploaded'}
-                    </span>
-                  </p>
+                  <div className="mt-2 grid gap-x-6 gap-y-1 text-xs text-[#64748B] sm:grid-cols-2">
+                    <p>
+                      Confirmed Document Type:{' '}
+                      <span className="font-semibold text-[#29384C]">
+                        {idProofType || 'Not Uploaded'}
+                      </span>
+                    </p>
+                    <p>
+                      Automatically Detected Type:{' '}
+                      <span className="font-semibold text-[#29384C]">
+                        {data.student.identityDocuments.detectedIdProofType || '—'}
+                      </span>
+                    </p>
+                    {idProofType === 'Other' &&
+                    data.student.identityDocuments.idProofName ? (
+                      <p>
+                        Identity Proof Name:{' '}
+                        <span className="font-semibold text-[#29384C]">
+                          {data.student.identityDocuments.idProofName}
+                        </span>
+                      </p>
+                    ) : null}
+                    <p>
+                      Detection Status:{' '}
+                      <span className="font-semibold text-[#29384C]">
+                        {data.student.identityDocuments.idDetectionStatus || '—'}
+                      </span>
+                    </p>
+                    <p>
+                      OCR Extraction Status:{' '}
+                      <span className="font-semibold text-[#29384C]">
+                        {data.student.identityDocuments.idOcrStatus || '—'}
+                      </span>
+                    </p>
+                    <p>
+                      Student Confirmation:{' '}
+                      <span className="font-semibold text-[#29384C]">
+                        {data.student.identityDocuments.idConfirmedByStudent
+                          ? 'Confirmed by Student'
+                          : 'Pending / Manual'}
+                      </span>
+                    </p>
+                  </div>
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F4F8FF] px-3 py-1.5 text-xs font-medium text-[#477BC4]">
                   <Lock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -487,9 +543,20 @@ export default function AdminStudentDetailPage() {
                         {item.label}
                       </p>
                       {item.doc ? (
-                        <p className="mt-1 truncate text-xs text-[#64748B]">
-                          {item.doc.originalName}
-                        </p>
+                        <>
+                          <p className="mt-1 truncate text-xs text-[#64748B]">
+                            {item.doc.originalName}
+                          </p>
+                          {item.doc.updatedAt ? (
+                            <p className="mt-0.5 text-[11px] text-[#64748B]">
+                              Uploaded:{' '}
+                              {new Date(item.doc.updatedAt).toLocaleDateString(
+                                'en-IN',
+                                { timeZone: 'Asia/Kolkata' },
+                              )}
+                            </p>
+                          ) : null}
+                        </>
                       ) : (
                         <p className="mt-1.5 text-xs font-medium text-[#64748B]">
                           Not Uploaded
@@ -576,15 +643,67 @@ export default function AdminStudentDetailPage() {
                   value={data.student.profile?.courseName || '—'}
                 />
                 <DetailItem
-                  label="Institution Name"
+                  label="School / College / University Name"
                   value={data.student.profile?.institutionName || '—'}
                 />
                 <DetailItem
                   label="Year of Completion"
-                  value={data.student.profile?.completionYear || '—'}
+                  value={
+                    data.student.profile?.educationOngoing
+                      ? data.student.profile.completionYear
+                        ? `Ongoing (Expected ${data.student.profile.completionYear})`
+                        : 'Ongoing'
+                      : data.student.profile?.completionYear || '—'
+                  }
                 />
               </dl>
             </section>
+
+            {/* 6. Profile Completion Information */}
+            {data.student.completion ? (
+              <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-semibold text-[#29384C]">
+                    Profile Completion Information
+                  </h3>
+                  <span className="rounded-full bg-[#F4F8FF] px-3 py-1 text-xs font-bold text-[#477BC4]">
+                    {data.student.completion.completionPercentage}% Complete
+                  </span>
+                </div>
+                <div className="mt-4 grid gap-4 text-xs sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3.5">
+                    <p className="font-semibold text-[#29384C]">
+                      Completed Sections
+                    </p>
+                    <p className="mt-1 text-[#059669]">
+                      {data.student.completion.completedSections.length > 0
+                        ? data.student.completion.completedSections.join(', ')
+                        : 'None'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3.5">
+                    <p className="font-semibold text-[#29384C]">
+                      Incomplete Mandatory Sections
+                    </p>
+                    <p className="mt-1 text-[#B45309]">
+                      {data.student.completion.incompleteSections.length > 0
+                        ? data.student.completion.incompleteSections.join(', ')
+                        : 'None'}
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#E3EAF2] bg-[#F8FAFC] p-3.5">
+                    <p className="font-semibold text-[#29384C]">
+                      Missing Required Information
+                    </p>
+                    <p className="mt-1 text-[#DC2626]">
+                      {data.student.completion.missingFields.length > 0
+                        ? data.student.completion.missingFields.join(', ')
+                        : 'None'}
+                    </p>
+                  </div>
+                </div>
+              </section>
+            ) : null}
 
             {/* 6. Seat Allocation & Membership */}
             <section className="rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF] p-6">

@@ -12,17 +12,21 @@ export const ID_PROOF_OPTIONS = [
   'Aadhaar Card',
   'PAN Card',
   'Driving Licence',
-  'Voter ID Card',
+  'Passport',
+  'College ID Card',
+  'Other',
 ] as const;
 
-export const ID_PROOF_REQUIRES_BACK: Record<
-  (typeof ID_PROOF_OPTIONS)[number],
-  boolean
-> = {
+export type IdProofTypeOption = (typeof ID_PROOF_OPTIONS)[number];
+
+export const ID_PROOF_REQUIRES_BACK: Record<string, boolean> = {
   'Aadhaar Card': true,
   'PAN Card': false,
   'Driving Licence': true,
+  Passport: true,
+  'College ID Card': false,
   'Voter ID Card': true,
+  Other: false,
 };
 
 export const EXAM_OPTIONS = [
@@ -44,6 +48,7 @@ export const EXAM_OPTIONS = [
   'College / University Examination',
   'Other Competitive Examination',
   'General Study',
+  'Other / General Studies',
   'Other',
 ] as const;
 
@@ -58,6 +63,25 @@ export const EDUCATION_OPTIONS = [
   'PhD / Doctorate',
   'Other',
 ] as const;
+
+export function isValidCompletionYearValue(
+  value: string | undefined | null,
+  educationOngoing: boolean,
+): boolean {
+  const trimmed = (value || '').trim();
+  const currentYear = new Date().getFullYear();
+
+  if (educationOngoing) {
+    if (!trimmed) return true;
+    if (!/^(19|20)\d{2}$/.test(trimmed)) return false;
+    const yr = Number(trimmed);
+    return yr >= currentYear && yr <= currentYear + 10;
+  }
+
+  if (!/^(19|20)\d{2}$/.test(trimmed)) return false;
+  const yr = Number(trimmed);
+  return yr >= 1950 && yr <= currentYear;
+}
 
 export const studentProfileSchema = z
   .object({
@@ -129,7 +153,15 @@ export const studentProfileSchema = z
       .trim()
       .regex(/^[1-9]\d{5}$/, 'Please enter a valid 6-digit Indian PIN code.'),
 
-    idProofType: z.string().trim().optional().or(z.literal('')),
+    idProofType: z
+      .string()
+      .trim()
+      .min(1, 'Please upload your identity document and confirm its type.'),
+    detectedIdProofType: z.string().trim().max(80).optional().or(z.literal('')),
+    idProofName: z.string().trim().max(120).optional().or(z.literal('')),
+    idDetectionStatus: z.string().trim().max(40).optional().or(z.literal('')),
+    idOcrStatus: z.string().trim().max(40).optional().or(z.literal('')),
+    idConfirmedByStudent: z.boolean().default(false),
 
     preparingFor: z
       .string()
@@ -153,15 +185,21 @@ export const studentProfileSchema = z
       .max(120)
       .optional()
       .or(z.literal('')),
-    courseName: z.string().trim().max(150).optional().or(z.literal('')),
-    institutionName: z.string().trim().max(180).optional().or(z.literal('')),
+    courseName: z
+      .string()
+      .trim()
+      .min(2, 'Please enter your course or degree name.')
+      .max(150, 'Course or degree name must not exceed 150 characters.'),
+    institutionName: z
+      .string()
+      .trim()
+      .min(2, 'Please enter your school, college or university name.')
+      .max(180, 'Institution name must not exceed 180 characters.'),
+    educationOngoing: z.boolean().default(false),
     completionYear: z
       .string()
       .trim()
-      .refine(
-        (v) => !v || /^(19|20)\d{2}$/.test(v),
-        'Please enter a valid 4-digit year (e.g., 2024).',
-      )
+      .max(4, 'Please enter a valid 4-digit year.')
       .optional()
       .or(z.literal('')),
 
@@ -174,14 +212,26 @@ export const studentProfileSchema = z
   })
   .superRefine((data, ctx) => {
     if (
+      data.idProofType === 'Other' &&
+      (!data.idProofName || data.idProofName.trim().length < 2)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['idProofName'],
+        message: 'Please enter the identity proof name.',
+      });
+    }
+
+    if (
       (data.preparingFor === 'Other' ||
-        data.preparingFor === 'Other Competitive Examination') &&
+        data.preparingFor === 'Other Competitive Examination' ||
+        data.preparingFor === 'Other / General Studies') &&
       (!data.preparingForOther || data.preparingForOther.trim().length < 2)
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['preparingForOther'],
-        message: 'Please specify the examination name.',
+        message: 'Please enter your examination name.',
       });
     }
 
@@ -196,6 +246,47 @@ export const studentProfileSchema = z
         message: 'Please specify your highest completed education.',
       });
     }
+
+    if (!isValidCompletionYearValue(data.completionYear, data.educationOngoing)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['completionYear'],
+        message:
+          'Please enter a valid year of completion or indicate that your education is ongoing.',
+      });
+    }
   });
 
+export const studentProfileDraftSchema = z.object({
+  fullName: z.string().trim().max(100).optional().or(z.literal('')),
+  gender: z.string().trim().max(40).optional().or(z.literal('')),
+  dateOfBirth: z.string().trim().max(20).optional().or(z.literal('')),
+  email: z.string().trim().toLowerCase().max(150).optional().or(z.literal('')),
+  mobileNumber: z.string().trim().max(20).optional().or(z.literal('')),
+  whatsappSameAsMobile: z.boolean().default(false),
+  whatsappNumber: z.string().trim().max(20).optional().or(z.literal('')),
+  residentialAddress: z.string().trim().max(300).optional().or(z.literal('')),
+  villageCity: z.string().trim().max(100).optional().or(z.literal('')),
+  taluka: z.string().trim().max(100).optional().or(z.literal('')),
+  district: z.string().trim().max(100).optional().or(z.literal('')),
+  state: z.string().trim().max(100).optional().or(z.literal('')),
+  pinCode: z.string().trim().max(10).optional().or(z.literal('')),
+  idProofType: z.string().trim().max(80).optional().or(z.literal('')),
+  detectedIdProofType: z.string().trim().max(80).optional().or(z.literal('')),
+  idProofName: z.string().trim().max(120).optional().or(z.literal('')),
+  idDetectionStatus: z.string().trim().max(40).optional().or(z.literal('')),
+  idOcrStatus: z.string().trim().max(40).optional().or(z.literal('')),
+  idConfirmedByStudent: z.boolean().default(false),
+  preparingFor: z.string().trim().max(100).optional().or(z.literal('')),
+  preparingForOther: z.string().trim().max(120).optional().or(z.literal('')),
+  highestEducation: z.string().trim().max(100).optional().or(z.literal('')),
+  highestEducationOther: z.string().trim().max(120).optional().or(z.literal('')),
+  courseName: z.string().trim().max(150).optional().or(z.literal('')),
+  institutionName: z.string().trim().max(180).optional().or(z.literal('')),
+  educationOngoing: z.boolean().default(false),
+  completionYear: z.string().trim().max(4).optional().or(z.literal('')),
+  privacyAcknowledged: z.boolean().default(false),
+});
+
 export type StudentProfileInput = z.infer<typeof studentProfileSchema>;
+export type StudentProfileDraftInput = z.infer<typeof studentProfileDraftSchema>;

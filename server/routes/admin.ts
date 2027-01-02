@@ -2,7 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { strongPasswordSchema } from '../../src/schemas/authSchema';
-import { prisma } from '../db/prisma';
+import { calculateProfileCompletionDetailed } from '../services/profileCompletionService';
 import {
   requireAuth,
   requirePrimaryAdmin,
@@ -874,6 +874,19 @@ adminRouter.get('/students/:id', async (req, res) => {
     const resolvedIdProofType =
       student.studentProfile?.idProofType ?? idFrontDoc?.idProofType ?? null;
     const isPanCard = resolvedIdProofType === 'PAN Card';
+    const kinds = new Set(student.documents.map((d) => d.kind));
+    const completion = student.studentProfile
+      ? calculateProfileCompletionDetailed({
+          ...student.studentProfile,
+          hasPhoto: kinds.has('PHOTO'),
+          hasIdFront: kinds.has('ID_FRONT'),
+          hasIdBack: kinds.has('ID_BACK'),
+        })
+      : calculateProfileCompletionDetailed({
+          hasPhoto: kinds.has('PHOTO'),
+          hasIdFront: kinds.has('ID_FRONT'),
+          hasIdBack: kinds.has('ID_BACK'),
+        });
 
     return res.json({
       success: true,
@@ -895,17 +908,28 @@ adminRouter.get('/students/:id', async (req, res) => {
               originalName: photoDoc.originalName,
               mimeType: photoDoc.mimeType,
               sizeBytes: photoDoc.sizeBytes,
+              updatedAt: photoDoc.updatedAt,
             }
           : null,
         profile: student.studentProfile,
+        completion,
         identityDocuments: {
           idProofType: resolvedIdProofType,
+          detectedIdProofType: student.studentProfile?.detectedIdProofType ?? null,
+          idProofName:
+            student.studentProfile?.idProofName ?? idFrontDoc?.idProofName ?? null,
+          idDetectionStatus: student.studentProfile?.idDetectionStatus ?? null,
+          idOcrStatus: student.studentProfile?.idOcrStatus ?? null,
+          idConfirmedByStudent: Boolean(
+            student.studentProfile?.idConfirmedByStudent,
+          ),
           front: idFrontDoc
             ? {
                 id: idFrontDoc.id,
                 originalName: idFrontDoc.originalName,
                 mimeType: idFrontDoc.mimeType,
                 sizeBytes: idFrontDoc.sizeBytes,
+                updatedAt: idFrontDoc.updatedAt,
               }
             : null,
           back:
@@ -915,6 +939,7 @@ adminRouter.get('/students/:id', async (req, res) => {
                   originalName: idBackDoc.originalName,
                   mimeType: idBackDoc.mimeType,
                   sizeBytes: idBackDoc.sizeBytes,
+                  updatedAt: idBackDoc.updatedAt,
                 }
               : null,
         },

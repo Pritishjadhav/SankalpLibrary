@@ -106,11 +106,10 @@ describe('StudentProfilePage popups', () => {
       idNumber: 'ABCDE1234F',
       highestEducation: 'Undergraduate Degree',
       preparingFor: 'MPSC',
-      examOther: '',
-      collegeName: 'Fergusson College',
-      parentFullName: 'Suresh Kulkarni',
-      parentMobile: '9876543211',
-      parentOccupation: 'Teacher',
+      courseName: 'B.Sc.',
+      institutionName: 'Fergusson College',
+      completionYear: '2024',
+      educationOngoing: false,
       privacyAcknowledged: true,
       completionPercentage: 100,
       isComplete: true,
@@ -206,11 +205,10 @@ describe('StudentProfilePage popups', () => {
       idNumber: 'ABCDE1234F',
       highestEducation: 'Undergraduate Degree',
       preparingFor: 'MPSC',
-      examOther: '',
-      collegeName: 'Fergusson College',
-      parentFullName: 'Suresh Kulkarni',
-      parentMobile: '9876543211',
-      parentOccupation: 'Teacher',
+      courseName: 'B.Sc.',
+      institutionName: 'Fergusson College',
+      completionYear: '2024',
+      educationOngoing: false,
       privacyAcknowledged: true,
       completionPercentage: 100,
       isComplete: true,
@@ -278,7 +276,7 @@ describe('StudentProfilePage popups', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('does not render Section D – Identity Verification Document or ID proof options', async () => {
+  it('renders Smart Identity Verification Document without pre-upload dropdown and mandatory Section D & E', async () => {
     apiFetchMock.mockResolvedValueOnce({
       success: true,
       user: {
@@ -297,14 +295,20 @@ describe('StudentProfilePage popups', () => {
       </MemoryRouter>,
     );
 
-    await screen.findByText(/Section A – Profile Photograph/i);
+    await screen.findByRole('heading', {
+      name: /Section A – Profile Photograph/i,
+    });
     expect(
-      screen.queryByText(/Identity Verification Document/i),
-    ).not.toBeInTheDocument();
+      screen.getByRole('heading', { name: /Identity Verification Document/i }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Upload Document')).toBeInTheDocument();
     expect(screen.queryByText(/Select ID Proof/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Aadhaar Card/i)).not.toBeInTheDocument();
     expect(
       screen.getByText(/Section D – Competitive Examination Preparation/i),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Section E – Educational Information/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\(Optional\)/i)).not.toBeInTheDocument();
   });
 });

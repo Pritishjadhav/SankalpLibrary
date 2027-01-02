@@ -512,7 +512,7 @@ export default function BookSeatPage() {
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold text-[#92400E]">
-                      Please complete your profile 100% before booking a seat.
+                      Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat.
                     </h2>
                     <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E]">
                       {eligibility.completionPercentage}% Complete

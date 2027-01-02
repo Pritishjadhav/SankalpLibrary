@@ -230,16 +230,22 @@ model StudentProfile {
   state                String
   pinCode              String
 
-  idProofType          String
+  idProofType           String
+  detectedIdProofType   String?
+  idProofName           String?
+  idDetectionStatus     String?
+  idOcrStatus           String?
+  idConfirmedByStudent  Boolean   @default(false)
 
-  preparingFor         String
-  preparingForOther    String?
+  preparingFor          String
+  preparingForOther     String?
 
-  highestEducation     String
+  highestEducation      String
   highestEducationOther String?
-  courseName           String?
-  institutionName      String?
-  completionYear       String?
+  courseName            String?
+  institutionName       String?
+  completionYear        String?
+  educationOngoing      Boolean   @default(false)
 
   privacyAcknowledged  Boolean   @default(false)
   privacyAcknowledgedAt DateTime?
@@ -262,6 +268,7 @@ model StudentDocument {
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind         DocumentKind
   idProofType  String?
+  idProofName  String?
   storageKey   String
   originalName String
   mimeType     String

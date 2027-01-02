@@ -22,6 +22,7 @@ import {
   generateBookingTicketPdfBuffer,
   generatePaymentReceiptPdfBuffer,
 } from '../services/pdfService';
+import { calculateProfileCompletionDetailed } from '../services/profileCompletionService';
 import {
   getSignedObjectUrl,
   storePrivateObject,
@@ -58,29 +59,48 @@ const PROOF_MIME_EXT: Record<string, string> = {
   'application/pdf': 'pdf',
 };
 
-function getMissingProfileFields(
+function evaluateBookingProfileEligibility(
   profile: {
     fullName?: string | null;
     gender?: string | null;
     dateOfBirth?: Date | null;
+    email?: string | null;
     mobileNumber?: string | null;
+    whatsappNumber?: string | null;
     residentialAddress?: string | null;
+    villageCity?: string | null;
+    taluka?: string | null;
+    district?: string | null;
+    state?: string | null;
+    pinCode?: string | null;
     idProofType?: string | null;
+    idProofName?: string | null;
     preparingFor?: string | null;
+    preparingForOther?: string | null;
     highestEducation?: string | null;
+    highestEducationOther?: string | null;
+    courseName?: string | null;
+    institutionName?: string | null;
+    completionYear?: string | null;
+    educationOngoing?: boolean;
     privacyAcknowledged?: boolean;
   } | null,
   docs: Array<{ kind: string }>,
-): string[] {
-  const missing: string[] = [];
+) {
   const kinds = new Set(docs.map((d) => d.kind));
-  if (!kinds.has('PHOTO')) missing.push('Profile Photograph');
-  if (!profile?.gender) missing.push('Personal Information');
-  if (!profile?.residentialAddress) missing.push('Residential Address');
-  if (!profile?.preparingFor) missing.push('Competitive Examination Details');
-  if (!profile?.highestEducation) missing.push('Educational Information');
-  if (!profile?.privacyAcknowledged) missing.push('Privacy Acknowledgement');
-  return missing;
+  if (!profile) {
+    return calculateProfileCompletionDetailed({
+      hasPhoto: kinds.has('PHOTO'),
+      hasIdFront: kinds.has('ID_FRONT'),
+      hasIdBack: kinds.has('ID_BACK'),
+    });
+  }
+  return calculateProfileCompletionDetailed({
+    ...profile,
+    hasPhoto: kinds.has('PHOTO'),
+    hasIdFront: kinds.has('ID_FRONT'),
+    hasIdBack: kinds.has('ID_BACK'),
+  });
 }
 
 bookingRouter.get('/halls', async (req, res) => {
@@ -123,11 +143,12 @@ bookingRouter.get('/halls', async (req, res) => {
       }),
     ]);
 
-    const profileComplete = Boolean(student?.studentProfile?.isComplete);
-    const missingFields = getMissingProfileFields(
+    const profileEval = evaluateBookingProfileEligibility(
       student?.studentProfile ?? null,
       student?.documents ?? [],
     );
+    const profileComplete = profileEval.isComplete;
+    const missingFields = profileEval.missingFields;
 
     const now = new Date();
     const activeReservations = await prisma.seatReservation.findMany({
@@ -413,16 +434,17 @@ bookingRouter.post('/preview', async (req, res) => {
         documents: { select: { kind: true } },
       },
     });
-    if (!student?.studentProfile?.isComplete) {
+    const profileEval = evaluateBookingProfileEligibility(
+      student?.studentProfile ?? null,
+      student?.documents ?? [],
+    );
+    if (!profileEval.isComplete) {
       return res.status(400).json({
         success: false,
-        message: 'Please complete your profile 100% before booking a seat.',
-        completionPercentage:
-          student?.studentProfile?.completionPercentage ?? 0,
-        missingFields: getMissingProfileFields(
-          student?.studentProfile ?? null,
-          student?.documents ?? [],
-        ),
+        message:
+          'Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat.',
+        completionPercentage: profileEval.completionPercentage,
+        missingFields: profileEval.missingFields,
       });
     }
 
@@ -603,15 +625,17 @@ bookingRouter.post('/hold', async (req, res) => {
       },
     });
 
-    if (!student?.studentProfile?.isComplete) {
+    const profileEval = evaluateBookingProfileEligibility(
+      student?.studentProfile ?? null,
+      student?.documents ?? [],
+    );
+    if (!profileEval.isComplete) {
       return res.status(400).json({
         success: false,
         message:
-          'Please complete your Student Profile (including photograph and identity document) before booking a seat.',
-        missingFields: getMissingProfileFields(
-          student?.studentProfile ?? null,
-          student?.documents ?? [],
-        ),
+          'Please complete your profile, including identity verification, competitive examination preparation and educational information, before booking a seat.',
+        completionPercentage: profileEval.completionPercentage,
+        missingFields: profileEval.missingFields,
       });
     }
 
