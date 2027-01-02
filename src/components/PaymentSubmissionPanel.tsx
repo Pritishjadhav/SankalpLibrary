@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Banknote,
   Camera,
@@ -77,6 +77,26 @@ export function PaymentSubmissionPanel({
   const [dynamicQrDataUrl, setDynamicQrDataUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const upiSectionRef = useRef<HTMLDivElement | null>(null);
+  const prevScrollKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (method !== 'UPI_QR') {
+      prevScrollKeyRef.current = `${bookingId}:CASH`;
+      return;
+    }
+    const currentKey = `${bookingId}:UPI_QR`;
+    if (prevScrollKeyRef.current === currentKey) return;
+    prevScrollKeyRef.current = currentKey;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const el = upiSectionRef.current;
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [bookingId, method]);
 
   useEffect(() => {
     if (qrUrl || !upiId) {
@@ -333,7 +353,10 @@ export function PaymentSubmissionPanel({
       ) : null}
 
       {method === 'UPI_QR' ? (
-        <div className="space-y-4 rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4 sm:p-5">
+        <div
+          ref={upiSectionRef}
+          className="scroll-mt-20 space-y-4 rounded-2xl border border-[#E3EAF2] bg-[#F4F8FF]/45 p-4 sm:p-5"
+        >
           {/* UPI Payment Checkout Header & Total Payable Above QR Code */}
           <div className="rounded-xl border border-[#D4E2F6] bg-white p-4 text-center shadow-xs">
             <p className="text-xs font-bold tracking-wide text-[#477BC4] uppercase">

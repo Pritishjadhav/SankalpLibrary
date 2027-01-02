@@ -136,12 +136,28 @@ async function extractPdfTextAndCanvases(
   return { embeddedText, pageCanvases };
 }
 
+function rotateCanvas(
+  source: HTMLCanvasElement,
+  degrees: 90 | 180 | 270,
+): HTMLCanvasElement {
+  const rotated = document.createElement('canvas');
+  const swap = degrees === 90 || degrees === 270;
+  rotated.width = swap ? source.height : source.width;
+  rotated.height = swap ? source.width : source.height;
+  const ctx = rotated.getContext('2d');
+  if (!ctx) return source;
+  ctx.translate(rotated.width / 2, rotated.height / 2);
+  ctx.rotate((degrees * Math.PI) / 180);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return rotated;
+}
+
 async function runTesseractOnCanvases(
   canvases: HTMLCanvasElement[],
   onProgress?: (update: OcrProgressUpdate) => void,
   signal?: AbortSignal,
-): Promise<string> {
-  if (canvases.length === 0) return '';
+): Promise<{ text: string; confidence: number }> {
+  if (canvases.length === 0) return { text: '', confidence: 0 };
   if (signal?.aborted) {
     throw new DOMException('Scan cancelled', 'AbortError');
   }
@@ -171,16 +187,52 @@ async function runTesseractOnCanvases(
     }
 
     const parts: string[] = [];
+    const confidences: number[] = [];
+
     for (const canvas of canvases) {
       if (signal?.aborted) {
         throw new DOMException('Scan cancelled', 'AbortError');
       }
-      const result = await worker.recognize(canvas);
-      if (result.data?.text) {
-        parts.push(result.data.text);
+      let bestText = '';
+      let bestConf = 0;
+
+      const initial = await worker.recognize(canvas);
+      bestText = initial.data?.text || '';
+      bestConf = typeof initial.data?.confidence === 'number' ? initial.data.confidence : 0;
+
+      // Try 90/270/180 rotation if orientation looks sideways/upside-down
+      if (bestConf < 45 || bestText.trim().length < 30) {
+        for (const deg of [90, 270, 180] as const) {
+          if (signal?.aborted) {
+            throw new DOMException('Scan cancelled', 'AbortError');
+          }
+          const rotated = rotateCanvas(canvas, deg);
+          const attempt = await worker.recognize(rotated);
+          const attemptText = attempt.data?.text || '';
+          const attemptConf =
+            typeof attempt.data?.confidence === 'number' ? attempt.data.confidence : 0;
+          if (
+            attemptText.trim().length > bestText.trim().length + 15 ||
+            (attemptConf > bestConf + 10 && attemptText.trim().length >= 20)
+          ) {
+            bestText = attemptText;
+            bestConf = attemptConf;
+          }
+          if (bestConf >= 60 && bestText.trim().length >= 60) break;
+        }
       }
+
+      if (bestText.trim()) {
+        parts.push(bestText);
+      }
+      confidences.push(bestConf);
     }
-    return parts.join('\n').trim();
+
+    const avgConfidence =
+      confidences.length > 0
+        ? confidences.reduce((sum, c) => sum + c, 0) / confidences.length
+        : 0;
+    return { text: parts.join('\n').trim(), confidence: avgConfidence };
   } finally {
     if (worker) {
       await worker.terminate().catch(() => {});
@@ -210,6 +262,7 @@ export async function scanIdentityDocumentInBrowser(
 
   const allTextParts: string[] = [];
   const ocrCanvases: HTMLCanvasElement[] = [];
+  let hasEmbeddedPdfText = false;
 
   for (const file of files) {
     if (signal?.aborted) {
@@ -222,7 +275,10 @@ export async function scanIdentityDocumentInBrowser(
         onProgress,
         signal,
       );
-      if (embeddedText) allTextParts.push(embeddedText);
+      if (embeddedText) {
+        allTextParts.push(embeddedText);
+        hasEmbeddedPdfText = true;
+      }
       ocrCanvases.push(...pageCanvases);
     } else {
       const canvas = await fileToCanvas(file, signal);
@@ -230,9 +286,11 @@ export async function scanIdentityDocumentInBrowser(
     }
   }
 
+  let ocrConfidence: number | undefined = hasEmbeddedPdfText ? 95 : undefined;
   if (ocrCanvases.length > 0) {
-    const ocrText = await runTesseractOnCanvases(ocrCanvases, onProgress, signal);
-    if (ocrText) allTextParts.push(ocrText);
+    const ocrResult = await runTesseractOnCanvases(ocrCanvases, onProgress, signal);
+    if (ocrResult.text) allTextParts.push(ocrResult.text);
+    ocrConfidence = ocrResult.confidence;
   }
 
   onProgress?.({
@@ -242,7 +300,7 @@ export async function scanIdentityDocumentInBrowser(
   });
 
   const combinedText = allTextParts.join('\n').trim();
-  return analyzeDocumentText(combinedText);
+  return analyzeDocumentText(combinedText, ocrConfidence);
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { CustomSelect } from './CustomSelect';
+import { cn } from '../utils/cn';
 import {
   ID_PROOF_OPTIONS,
   ID_PROOF_REQUIRES_BACK,
@@ -140,6 +141,17 @@ export function IdentityDocumentSection({
     Record<string, 'extracted' | 'existing'>
   >({});
 
+  const [pendingUploadFile, setPendingUploadFile] = useState<{
+    kind: 'ID_FRONT' | 'ID_BACK';
+    file: File;
+  } | null>(null);
+  const [rejectionState, setRejectionState] = useState<{
+    status: 'INVALID' | 'UNREADABLE' | 'UNCERTAIN' | 'FAILED';
+    title: string;
+    message: string;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const lastScannedFilesRef = useRef<File[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -150,7 +162,10 @@ export function IdentityDocumentSection({
     };
   }, [localPreviewUrl]);
 
-  const runScanOnFiles = async (files: File[]) => {
+  const runScanAndUpload = async (
+    files: File[],
+    uploadTarget?: { kind: 'ID_FRONT' | 'ID_BACK'; file: File },
+  ) => {
     if (files.length === 0) return;
     abortControllerRef.current?.abort();
     const controller = new AbortController();
@@ -159,6 +174,7 @@ export function IdentityDocumentSection({
     lastScannedFilesRef.current = files;
     setScanning(true);
     setScanError(null);
+    setRejectionState(null);
     setReviewAppliedMsg(null);
     setScanProgress({
       stage: 'PREPARING',
@@ -175,8 +191,48 @@ export function IdentityDocumentSection({
       if (controller.signal.aborted) return;
 
       setAnalysis(result);
-      const nextDetected = result.detectedType || '';
-      const nextType = result.detectedType || idProofType || '';
+
+      if (result.detectionStatus === 'INVALID') {
+        setPendingUploadFile(null);
+        setRejectionState({
+          status: 'INVALID',
+          title: 'Invalid Identity Document',
+          message:
+            'The uploaded document is not a valid identity proof. Please upload or scan a clear and correct identity document.',
+        });
+        setManualCorrectionOpen(false);
+        return;
+      }
+
+      if (result.detectionStatus === 'UNREADABLE') {
+        if (uploadTarget) setPendingUploadFile(uploadTarget);
+        setRejectionState({
+          status: 'UNREADABLE',
+          title: 'Unable to Identify Document',
+          message:
+            'Please scan your identity document carefully. Ensure all text is clearly visible and upload the correct document.',
+        });
+        setManualCorrectionOpen(false);
+        return;
+      }
+
+      if (result.detectionStatus === 'UNCERTAIN' || !result.detectedType) {
+        if (uploadTarget) setPendingUploadFile(uploadTarget);
+        setRejectionState({
+          status: 'UNCERTAIN',
+          title: 'Unable to Identify Document',
+          message:
+            'Please scan your identity document carefully. Ensure all text is clearly visible and upload the correct document.',
+        });
+        setManualCorrectionOpen(true);
+        return;
+      }
+
+      // Valid identity document detected!
+      const detectedType = result.detectedType;
+      const detectedName =
+        detectedType === 'Other' ? result.fields.idProofName || '' : '';
+
       const choices: Record<string, 'extracted' | 'existing'> = {};
       for (const { key } of FIELD_LABELS) {
         if (result.fields[key]) {
@@ -186,32 +242,34 @@ export function IdentityDocumentSection({
       setSelectedExtractedChoices(choices);
 
       onUpdateIdMeta({
-        detectedIdProofType: nextDetected,
-        idProofType: nextType,
-        idProofName:
-          nextType === 'Other'
-            ? result.fields.idProofName || idProofName || ''
-            : '',
+        detectedIdProofType: detectedType,
+        idProofType: detectedType,
+        idProofName: detectedName,
         idDetectionStatus: result.detectionStatus,
         idOcrStatus: result.ocrStatus,
         idConfirmedByStudent: false,
       });
+      setManualCorrectionOpen(false);
 
-      if (result.detectionStatus === 'UNCERTAIN' || result.detectionStatus === 'FAILED') {
-        setManualCorrectionOpen(true);
-      } else {
-        setManualCorrectionOpen(false);
+      if (uploadTarget) {
+        setPendingUploadFile(null);
+        await onUploadFile(uploadTarget.kind, uploadTarget.file, {
+          idProofType: detectedType,
+          idProofName: detectedName || undefined,
+        });
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setScanError('Document scan cancelled. You can scan again or select the document type manually.');
-      } else {
         setScanError(
-          "We couldn't read some information from your document. Please upload a clearer image or complete the missing details manually.",
+          'Document scan cancelled. Please upload or scan your identity document again.',
         );
-        onUpdateIdMeta({
-          idDetectionStatus: 'FAILED',
-          idOcrStatus: 'FAILED',
+      } else {
+        if (uploadTarget) setPendingUploadFile(uploadTarget);
+        setRejectionState({
+          status: 'FAILED',
+          title: 'Unable to Identify Document',
+          message:
+            'Please scan your identity document carefully. Ensure all text is clearly visible and upload the correct document.',
         });
         setManualCorrectionOpen(true);
       }
@@ -227,6 +285,7 @@ export function IdentityDocumentSection({
   ) => {
     if (!rawFile) return;
     setScanError(null);
+    setRejectionState(null);
     setReviewAppliedMsg(null);
 
     const file = await compressImageFileIfNeeded(rawFile, {
@@ -245,18 +304,15 @@ export function IdentityDocumentSection({
       setLocalPreviewUrl(isPdf ? null : URL.createObjectURL(file));
     }
 
-    await onUploadFile(kind, file, {
-      idProofType: idProofType || undefined,
-      idProofName: idProofName || undefined,
-    });
-
     const filesToScan =
       kind === 'ID_FRONT'
         ? [file]
         : lastScannedFilesRef.current.length > 0
           ? [lastScannedFilesRef.current[0], file]
           : [file];
-    await runScanOnFiles(filesToScan);
+
+    // Validate & classify BEFORE uploading to private R2 storage
+    await runScanAndUpload(filesToScan, { kind, file });
   };
 
   useEffect(() => {
@@ -431,6 +487,120 @@ export function IdentityDocumentSection({
               style={{ width: `${scanProgress?.progress ?? 15}%` }}
             />
           </div>
+        </div>
+      ) : null}
+
+      {/* Hidden file input for Upload Again */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/jpeg,image/jpg,image/png,image/webp,application/pdf"
+        className="sr-only"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          void handleDocumentSelected('ID_FRONT', f);
+        }}
+      />
+
+      {/* Invalid / Unreadable / Uncertain Document Banner */}
+      {!scanning && rejectionState ? (
+        <div
+          role="alert"
+          className={cn(
+            'mt-4 space-y-3 rounded-2xl border p-4 text-xs',
+            rejectionState.status === 'INVALID'
+              ? 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+              : 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]',
+          )}
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-bold">{rejectionState.title}</p>
+              <p className="mt-1">{rejectionState.message}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
+            >
+              <Upload className="h-3.5 w-3.5 text-[#477BC4]" />
+              Upload Again
+            </button>
+            {rejectionState.status !== 'INVALID' ? (
+              <button
+                type="button"
+                onClick={() => onOpenCamera('ID_FRONT')}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#477BC4] hover:bg-[#F4F8FF]"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                Retake Photo
+              </button>
+            ) : null}
+            {lastScannedFilesRef.current.length > 0 ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void runScanAndUpload(
+                    lastScannedFilesRef.current,
+                    pendingUploadFile ?? undefined,
+                  )
+                }
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Scan Again
+              </button>
+            ) : null}
+          </div>
+
+          {/* Allow manual confirmation ONLY for uncertain plausible documents, NEVER for INVALID receipts */}
+          {rejectionState.status === 'UNCERTAIN' &&
+          manualCorrectionOpen &&
+          pendingUploadFile ? (
+            <div className="mt-2 space-y-2 border-t border-[#FDE68A] pt-3">
+              <p className="font-semibold">
+                Or select the document type manually to save this document:
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-[220px] flex-1">
+                  <CustomSelect
+                    id="uncertain-id-proof-select"
+                    value={idProofType}
+                    onChange={(val) => {
+                      onUpdateIdMeta({
+                        idProofType: val,
+                        idDetectionStatus: 'MANUAL',
+                        idConfirmedByStudent: true,
+                      });
+                    }}
+                    options={ID_PROOF_OPTIONS}
+                    placeholder="Select document type"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!idProofType}
+                  onClick={() => {
+                    const target = pendingUploadFile;
+                    if (!target || !idProofType) return;
+                    setPendingUploadFile(null);
+                    setRejectionState(null);
+                    void onUploadFile(target.kind, target.file, {
+                      idProofType,
+                      idProofName: idProofName || undefined,
+                    });
+                  }}
+                  className="cursor-pointer rounded-xl bg-[#477BC4] px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-50"
+                >
+                  Confirm &amp; Upload
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -722,7 +892,7 @@ export function IdentityDocumentSection({
                 {lastScannedFilesRef.current.length > 0 ? (
                   <button
                     type="button"
-                    onClick={() => void runScanOnFiles(lastScannedFilesRef.current)}
+                    onClick={() => void runScanAndUpload(lastScannedFilesRef.current)}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -837,7 +1007,7 @@ export function IdentityDocumentSection({
                 {lastScannedFilesRef.current.length > 0 ? (
                   <button
                     type="button"
-                    onClick={() => void runScanOnFiles(lastScannedFilesRef.current)}
+                    onClick={() => void runScanAndUpload(lastScannedFilesRef.current)}
                     className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-white px-4 py-2 text-xs font-semibold text-[#29384C] hover:bg-[#F8FAFC]"
                   >
                     <Loader2 className="hidden h-3.5 w-3.5" />

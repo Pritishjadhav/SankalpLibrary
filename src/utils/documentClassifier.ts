@@ -9,6 +9,8 @@ export type DetectedDocumentType =
 export type DocumentDetectionStatus =
   | 'DETECTED'
   | 'UNCERTAIN'
+  | 'INVALID'
+  | 'UNREADABLE'
   | 'FAILED'
   | 'MANUAL';
 
@@ -37,6 +39,7 @@ export interface DocumentAnalysisResult {
   detectedType: DetectedDocumentType | null;
   confidence: number;
   matchedIndicators: string[];
+  rejectionReason?: string;
   fields: ExtractedProfileFields;
   uncertainFields: string[];
   missingFields: string[];
@@ -119,9 +122,8 @@ function extractDobOrYob(text: string): {
   dateOfBirthDisplay?: string;
   yearOfBirth?: string;
 } {
-  // Look for explicit DOB/Date of Birth lines first
   const dobLineMatch = text.match(
-    /(?:DOB|D\.O\.B\.|Date\s*of\s*Birth|जन्म\s*तारीख|जन्म\s*दिनांक|Birth\s*Date)\s*[:\-/]?\s*(\d{2})[./-](\d{2})[./-](\d{4})/i,
+    /(?:DOB|D\.O\.B\.|Date\s*of\s*Birth|जन्म\s*तारीख|जन्म\s*दिनांक|Birth\s*Date)\s*[:/-]?\s*(\d{2})[./-](\d{2})[./-](\d{4})/i,
   );
   if (dobLineMatch) {
     const parsed = normalizeDateToIso(
@@ -137,7 +139,6 @@ function extractDobOrYob(text: string): {
     }
   }
 
-  // Fallback general DD/MM/YYYY anywhere in document
   const genericDateMatch = text.match(/\b(\d{2})[./-](\d{2})[./-]((?:19|20)\d{2})\b/);
   if (genericDateMatch) {
     const parsed = normalizeDateToIso(
@@ -153,9 +154,8 @@ function extractDobOrYob(text: string): {
     }
   }
 
-  // Year of birth only (do not invent full DOB)
   const yobMatch = text.match(
-    /(?:Year\s*of\s*Birth|YOB|जन्म\s*वर्ष)\s*[:\-/]?\s*((?:19|20)\d{2})/i,
+    /(?:Year\s*of\s*Birth|YOB|जन्म\s*वर्ष)\s*[:/-]?\s*((?:19|20)\d{2})/i,
   );
   if (yobMatch) {
     return { yearOfBirth: yobMatch[1] };
@@ -236,17 +236,16 @@ function extractName(
   lines: string[],
   docType: DetectedDocumentType,
 ): string | undefined {
-  // Explicit label match first
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const explicit = line.match(
-      /(?:^|\b)(?:Student\s*Name|Full\s*Name|Name)\s*[:\-]\s*(.+)$/i,
+      /(?:^|\b)(?:Student\s*Name|Full\s*Name|Name)\s*[:-]\s*(.+)$/i,
     );
     if (explicit && isLikelyPersonName(explicit[1])) {
       return cleanNameLine(explicit[1]);
     }
     if (
-      /^(?:Student\s*Name|Full\s*Name|Name)\s*[:\-]?$/i.test(line.trim()) &&
+      /^(?:Student\s*Name|Full\s*Name|Name)\s*[:-]?$/i.test(line.trim()) &&
       lines[i + 1] &&
       isLikelyPersonName(lines[i + 1])
     ) {
@@ -254,7 +253,6 @@ function extractName(
     }
   }
 
-  // For PAN Card, name typically appears right after "Income Tax Department" / "Govt. of India"
   if (docType === 'PAN Card') {
     for (let i = 0; i < lines.length; i++) {
       if (
@@ -267,7 +265,6 @@ function extractName(
     }
   }
 
-  // For Aadhaar, name often appears right above DOB/YOB line
   if (docType === 'Aadhaar Card') {
     for (let i = 1; i < lines.length; i++) {
       if (/(?:DOB|Date\s*of\s*Birth|Year\s*of\s*Birth|YOB)/i.test(lines[i])) {
@@ -281,7 +278,6 @@ function extractName(
     }
   }
 
-  // Generic fallback: first clean line that looks like a person's full name
   for (const line of lines) {
     if (isLikelyPersonName(line)) {
       return cleanNameLine(line);
@@ -321,21 +317,21 @@ function extractAddressFields(text: string, lines: string[]): {
   }
 
   const talukaMatch = text.match(
-    /(?:Taluka|Tal\.?|Tehsil|Tahsil)\s*[:\-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
+    /(?:Taluka|Tal\.?|Tehsil|Tahsil)\s*[:-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
   );
   if (talukaMatch) {
     result.taluka = talukaMatch[1].split(/[,\n]/)[0].trim();
   }
 
   const distMatch = text.match(
-    /(?:District|Dist\.?)\s*[:\-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
+    /(?:District|Dist\.?)\s*[:-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
   );
   if (distMatch) {
     result.district = distMatch[1].split(/[,\n]/)[0].trim();
   }
 
   const cityMatch = text.match(
-    /(?:City|Village|Town|Post|At\s*Post)\s*[:\-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
+    /(?:City|Village|Town|Post|At\s*Post)\s*[:-]?\s*([A-Za-z][A-Za-z\s]{1,35})/i,
   );
   if (cityMatch) {
     result.villageCity = cityMatch[1].split(/[,\n]/)[0].trim();
@@ -348,7 +344,7 @@ function extractAddressFields(text: string, lines: string[]): {
     const snippet = lines
       .slice(addrIdx, addrIdx + 4)
       .join(', ')
-      .replace(/^.*?(?:Address|पत्ता|पता)\s*[:\-]?\s*/i, '')
+      .replace(/^.*?(?:Address|पत्ता|पता)\s*[:-]?\s*/i, '')
       .replace(/\s+/g, ' ')
       .trim();
     if (snippet.length >= 8) {
@@ -375,7 +371,7 @@ function extractCollegeFields(lines: string[]): {
 
   for (const line of lines) {
     const courseMatch = line.match(
-      /(?:Course|Class|Degree|Department|Dept\.?|Branch|Stream)\s*[:\-]\s*(.+)$/i,
+      /(?:Course|Class|Degree|Department|Dept\.?|Branch|Stream)\s*[:-]\s*(.+)$/i,
     );
     if (courseMatch && courseMatch[1].trim().length >= 2) {
       result.courseName = courseMatch[1].trim().slice(0, 140);
@@ -386,74 +382,171 @@ function extractCollegeFields(lines: string[]): {
 }
 
 /**
- * Classifies an identity document using multi-indicator confidence scoring.
- * Never guesses a category from a single weak keyword alone.
+ * Detects clearly non-identity documents such as payment receipts,
+ * UPI screenshots, bank transfers, invoices, shopping bills, and fee receipts.
  */
-export function classifyIdentityDocument(rawText: string): {
+export function detectInvalidNonIdentityDocument(rawText: string): {
+  isInvalid: boolean;
+  reason?: string;
+  matchedSignals: string[];
+} {
+  const text = rawText || '';
+  const strongSignals: string[] = [];
+  const generalSignals: string[] = [];
+
+  const strongPatterns: Array<[RegExp, string]> = [
+    [/\bpayment\s*(?:successful|completed|receipt|confirmation)\b/i, 'Payment receipt'],
+    [/\b(?:tax\s*invoice|gst\s*invoice|sales\s*invoice|invoice\s*(?:no|number|#))\b/i, 'Invoice'],
+    [/\b(?:fee\s*receipt|tuition\s*fee|admission\s*fee|library\s*fee|cash\s*receipt)\b/i, 'Fee receipt'],
+    [/\b(?:upi\s*(?:transaction|ref|reference|id)|utr\s*(?:no|number|:)|transaction\s*(?:id|successful|ref))\b/i, 'UPI / Transaction'],
+    [/\b(?:phonepe|google\s*pay|gpay|paytm|bhim\s*upi)\b/i, 'UPI App screenshot'],
+    [/\b(?:debited\s*from|credited\s*to|paid\s*to|transfer\s*to|banking\s*name)\b/i, 'Bank transfer'],
+  ];
+
+  for (const [pattern, label] of strongPatterns) {
+    if (pattern.test(text)) {
+      strongSignals.push(label);
+    }
+  }
+
+  const generalPatterns: Array<[RegExp, string]> = [
+    [/\b(?:receipt\s*(?:no|number|#)|bill\s*(?:no|number|#))\b/i, 'Receipt/Bill number'],
+    [/\b(?:subtotal|grand\s*total|total\s*amount|amount\s*paid|balance\s*due|net\s*payable)\b/i, 'Total amount'],
+    [/\b(?:cgst|sgst|igst|gstin)\b/i, 'Tax/GST'],
+    [/\b(?:ifsc|a\/c\s*no|account\s*number|neft|imps|rtgs)\b/i, 'Bank details'],
+    [/(?:₹|rs\.?\s*\d+|inr\s*\d+)/i, 'Currency amount'],
+    [/\b(?:order\s*id|qty|quantity|discount|billed\s*to|cashier)\b/i, 'Billing item'],
+  ];
+
+  for (const [pattern, label] of generalPatterns) {
+    if (pattern.test(text)) {
+      generalSignals.push(label);
+    }
+  }
+
+  const matchedSignals = [...strongSignals, ...generalSignals];
+
+  if (strongSignals.length >= 1 && matchedSignals.length >= 2) {
+    return {
+      isInvalid: true,
+      reason: `Detected non-identity document (${matchedSignals.slice(0, 3).join(', ')}).`,
+      matchedSignals,
+    };
+  }
+
+  if (generalSignals.length >= 3) {
+    return {
+      isInvalid: true,
+      reason: `Detected billing/receipt document (${generalSignals.slice(0, 3).join(', ')}).`,
+      matchedSignals,
+    };
+  }
+
+  return { isInvalid: false, matchedSignals };
+}
+
+/**
+ * Classifies an identity document using strict multi-indicator confidence scoring.
+ * Rejects receipts/bills/UPI screenshots and never guesses from a single weak keyword.
+ */
+export function classifyIdentityDocument(
+  rawText: string,
+  ocrConfidence?: number,
+): {
   detectedType: DetectedDocumentType | null;
   detectionStatus: DocumentDetectionStatus;
   confidence: number;
   matchedIndicators: string[];
   suggestedOtherName?: string;
+  rejectionReason?: string;
 } {
   const text = rawText || '';
-  const lower = text.toLowerCase();
+  const trimmed = text.trim();
 
-  if (text.trim().length < 10) {
+  if (
+    trimmed.length < 10 ||
+    (ocrConfidence !== undefined && ocrConfidence < 25 && trimmed.length < 40)
+  ) {
     return {
       detectedType: null,
-      detectionStatus: 'FAILED',
+      detectionStatus: 'UNREADABLE',
       confidence: 0,
       matchedIndicators: [],
+      rejectionReason: 'Document text is too blurry, blank, or unreadable.',
     };
   }
+
+  // Reject receipts, UPI screenshots, bills, invoices, and fee receipts first
+  const invalidCheck = detectInvalidNonIdentityDocument(text);
+  if (invalidCheck.isInvalid) {
+    return {
+      detectedType: null,
+      detectionStatus: 'INVALID',
+      confidence: 0,
+      matchedIndicators: invalidCheck.matchedSignals,
+      rejectionReason: invalidCheck.reason,
+    };
+  }
+
+  const lower = text.toLowerCase();
 
   type Candidate = {
     type: DetectedDocumentType;
     score: number;
     indicators: string[];
+    hasPrimaryAnchor: boolean;
   };
 
   const candidates: Candidate[] = [];
 
-  // 1. Aadhaar Card
+  // 1. Aadhaar Card — requires Aadhaar/UIDAI primary anchor + supporting indicators
   {
     const indicators: string[] = [];
     let score = 0;
+    let hasPrimaryAnchor = false;
     if (lower.includes('unique identification authority of india')) {
       score += 0.45;
       indicators.push('Unique Identification Authority of India');
+      hasPrimaryAnchor = true;
     }
     if (/\buidai\b/i.test(text)) {
       score += 0.35;
       indicators.push('UIDAI');
+      hasPrimaryAnchor = true;
+    }
+    if (/\baadhaar\b/i.test(text) || text.includes('आधार')) {
+      score += 0.35;
+      indicators.push('Aadhaar');
+      hasPrimaryAnchor = true;
     }
     if (lower.includes('government of india') || text.includes('भारत सरकार')) {
       score += 0.2;
       indicators.push('Government of India');
     }
-    if (/\baadhaar\b/i.test(text) || text.includes('आधार')) {
-      score += 0.35;
-      indicators.push('Aadhaar');
-    }
-    if (/\b\d{4}\s?\d{4}\s?\d{4}\b/.test(text) || /\b[X*]{4}\s?[X*]{4}\s?\d{4}\b/i.test(text)) {
+    if (
+      /\b\d{4}\s?\d{4}\s?\d{4}\b/.test(text) ||
+      /\b[X*]{4}\s?[X*]{4}\s?\d{4}\b/i.test(text)
+    ) {
       score += 0.2;
       indicators.push('12-digit Aadhaar format');
     }
-    candidates.push({ type: 'Aadhaar Card', score, indicators });
+    candidates.push({ type: 'Aadhaar Card', score, indicators, hasPrimaryAnchor });
   }
 
-  // 2. PAN Card
+  // 2. PAN Card — requires Income Tax Department or Permanent Account Number anchor
   {
     const indicators: string[] = [];
     let score = 0;
+    let hasPrimaryAnchor = false;
     if (lower.includes('income tax department') || text.includes('आयकर विभाग')) {
       score += 0.45;
       indicators.push('Income Tax Department');
+      hasPrimaryAnchor = true;
     }
     if (lower.includes('permanent account number')) {
       score += 0.45;
       indicators.push('Permanent Account Number');
+      hasPrimaryAnchor = true;
     }
     if (lower.includes('govt. of india') || lower.includes('government of india')) {
       score += 0.15;
@@ -463,21 +556,23 @@ export function classifyIdentityDocument(rawText: string): {
       score += 0.25;
       indicators.push('PAN format');
     }
-    candidates.push({ type: 'PAN Card', score, indicators });
+    candidates.push({ type: 'PAN Card', score, indicators, hasPrimaryAnchor });
   }
 
-  // 3. Driving Licence
+  // 3. Driving Licence — requires Driving Licence heading + issuing/RTO/DL indicator
   {
     const indicators: string[] = [];
     let score = 0;
+    let hasPrimaryAnchor = false;
     if (/driving\s*licen[cs]e/i.test(text)) {
       score += 0.45;
       indicators.push('Driving Licence');
+      hasPrimaryAnchor = true;
     }
     if (
       lower.includes('transport department') ||
       lower.includes('motor vehicles') ||
-      lower.includes('rto')
+      /\brto\b/i.test(text)
     ) {
       score += 0.35;
       indicators.push('Transport / Motor Vehicles Department');
@@ -490,20 +585,22 @@ export function classifyIdentityDocument(rawText: string): {
       score += 0.25;
       indicators.push('DL number pattern');
     }
-    candidates.push({ type: 'Driving Licence', score, indicators });
+    candidates.push({ type: 'Driving Licence', score, indicators, hasPrimaryAnchor });
   }
 
-  // 4. Passport
+  // 4. Passport — requires Passport keyword + Republic of India / Nationality / MRZ
   {
     const indicators: string[] = [];
     let score = 0;
-    if (lower.includes('republic of india') || text.includes('भारत गणराज्य')) {
-      score += 0.4;
-      indicators.push('Republic of India');
-    }
+    let hasPrimaryAnchor = false;
     if (/\bpassport\b/i.test(text) || text.includes('पासपोर्ट')) {
       score += 0.4;
       indicators.push('Passport');
+      hasPrimaryAnchor = true;
+    }
+    if (lower.includes('republic of india') || text.includes('भारत गणराज्य')) {
+      score += 0.4;
+      indicators.push('Republic of India');
     }
     if (/\bnationality\b/i.test(text) && /\bind\b/i.test(text)) {
       score += 0.2;
@@ -512,14 +609,16 @@ export function classifyIdentityDocument(rawText: string): {
     if (/\bp<ind/i.test(text)) {
       score += 0.3;
       indicators.push('MRZ Passport header');
+      hasPrimaryAnchor = true;
     }
-    candidates.push({ type: 'Passport', score, indicators });
+    candidates.push({ type: 'Passport', score, indicators, hasPrimaryAnchor });
   }
 
-  // 5. College ID Card
+  // 5. College ID Card — requires educational institution + explicit Student/Identity Card indicator
   {
     const indicators: string[] = [];
     let score = 0;
+    let hasPrimaryAnchor = false;
     if (
       /(?:college|university|institute|vidyalaya|mahavidyalaya|polytechnic)/i.test(
         text,
@@ -529,39 +628,45 @@ export function classifyIdentityDocument(rawText: string): {
       indicators.push('Educational institution name');
     }
     if (
-      /(?:student\s*identity\s*card|student\s*id|identity\s*card|id\s*card)/i.test(
+      /(?:student\s*identity\s*card|student\s*id\s*card|student\s*id|identity\s*card|id\s*card)/i.test(
         text,
       )
     ) {
-      score += 0.35;
+      score += 0.4;
       indicators.push('Student Identity Card');
+      hasPrimaryAnchor = true;
     }
     if (/(?:course|department|academic\s*year|roll\s*no|prn|semester|class)/i.test(text)) {
       score += 0.25;
       indicators.push('Academic details');
     }
-    candidates.push({ type: 'College ID Card', score, indicators });
+    candidates.push({ type: 'College ID Card', score, indicators, hasPrimaryAnchor });
   }
 
-  // 6. Other known identity cards (Voter ID, Employee ID, Govt ID)
+  // 6. Other known legitimate identity cards (Voter ID, Employee ID, Govt ID)
   let suggestedOtherName: string | undefined;
   if (
-    lower.includes('election commission of india') ||
-    lower.includes('elector photo identity card') ||
-    lower.includes('voter id')
+    (lower.includes('election commission of india') &&
+      (lower.includes('identity card') || lower.includes('elector'))) ||
+    lower.includes('elector photo identity card')
   ) {
     suggestedOtherName = 'Voter ID Card';
-  } else if (lower.includes('employee id') || lower.includes('staff identity')) {
+  } else if (
+    (lower.includes('employee id') || lower.includes('staff identity')) &&
+    (lower.includes('card') || lower.includes('department') || lower.includes('emp'))
+  ) {
     suggestedOtherName = 'Employee ID Card';
-  } else if (lower.includes('government identity') || lower.includes('govt. identity')) {
+  } else if (
+    lower.includes('government identity card') ||
+    lower.includes('govt. identity card')
+  ) {
     suggestedOtherName = 'Government Identity Card';
   }
 
   candidates.sort((a, b) => b.score - a.score);
   const top = candidates[0];
 
-  // Require >= 2 indicators and >= 0.55 confidence to auto-classify a standard type
-  if (top && top.indicators.length >= 2 && top.score >= 0.55) {
+  if (top && top.hasPrimaryAnchor && top.indicators.length >= 2 && top.score >= 0.65) {
     return {
       detectedType: top.type,
       detectionStatus: 'DETECTED',
@@ -574,7 +679,7 @@ export function classifyIdentityDocument(rawText: string): {
     return {
       detectedType: 'Other',
       detectionStatus: 'DETECTED',
-      confidence: 0.7,
+      confidence: 0.75,
       matchedIndicators: [suggestedOtherName],
       suggestedOtherName,
     };
@@ -589,18 +694,38 @@ export function classifyIdentityDocument(rawText: string): {
 }
 
 /**
- * Runs classification and extracts only allowed, non-sensitive student profile fields.
+ * Runs strict classification and extracts only allowed student profile fields
+ * after the document has passed identity-document classification checks.
  */
-export function analyzeDocumentText(rawText: string): DocumentAnalysisResult {
-  const classification = classifyIdentityDocument(rawText);
+export function analyzeDocumentText(
+  rawText: string,
+  ocrConfidence?: number,
+): DocumentAnalysisResult {
+  const classification = classifyIdentityDocument(rawText, ocrConfidence);
+
+  // Never extract profile fields from invalid, unreadable, or uncertain documents
+  if (classification.detectionStatus !== 'DETECTED' || !classification.detectedType) {
+    return {
+      detectionStatus: classification.detectionStatus,
+      ocrStatus:
+        classification.detectionStatus === 'UNREADABLE' ? 'FAILED' : 'SKIPPED',
+      detectedType: null,
+      confidence: classification.confidence,
+      matchedIndicators: classification.matchedIndicators,
+      rejectionReason: classification.rejectionReason,
+      fields: {},
+      uncertainFields: [],
+      missingFields: [],
+    };
+  }
+
   const sanitizedText = stripSensitiveDocumentNumbers(rawText);
   const lines = sanitizedText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const effectiveType: DetectedDocumentType =
-    classification.detectedType ?? 'Other';
+  const effectiveType = classification.detectedType;
 
   const fields: ExtractedProfileFields = {};
   const dobInfo = extractDobOrYob(sanitizedText);
@@ -654,11 +779,7 @@ export function analyzeDocumentText(rawText: string): DocumentAnalysisResult {
 
   const extractedCount = Object.values(fields).filter(Boolean).length;
   const ocrStatus: DocumentOcrStatus =
-    rawText.trim().length < 10
-      ? 'FAILED'
-      : extractedCount >= 2
-        ? 'EXTRACTED'
-        : 'PARTIAL';
+    extractedCount >= 2 ? 'EXTRACTED' : 'PARTIAL';
 
   return {
     detectionStatus: classification.detectionStatus,

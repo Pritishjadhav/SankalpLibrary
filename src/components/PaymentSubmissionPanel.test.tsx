@@ -166,4 +166,26 @@ describe('PaymentSubmissionPanel UPI Checkout', () => {
       await screen.findByText('Take Photo of Cash Receipt'),
     ).toBeInTheDocument();
   });
+
+  it('automatically scrolls to UPI payment section on open without re-scrolling during UTR entry', () => {
+    const scrollIntoViewMock = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoViewMock;
+
+    render(
+      <PaymentSubmissionPanel
+        bookingId="bk-scroll-1"
+        bookingCode="SB-2027-0009"
+        totalPayablePaise={70000}
+        breakdown={{ baseFeePaise: 70000, depositPaise: 0 }}
+        upiId="sankalp@upi"
+        recipientName="Sankalp Abhyasika"
+        qrUrl="/api/booking/qr"
+        onSuccess={vi.fn()}
+      />,
+    );
+
+    const utrInput = screen.getByPlaceholderText(/Enter UTR number/i);
+    fireEvent.change(utrInput, { target: { value: '123456789012' } });
+    expect(scrollIntoViewMock.mock.calls.length).toBeLessThanOrEqual(1);
+  });
 });

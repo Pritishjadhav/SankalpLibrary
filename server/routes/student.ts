@@ -191,10 +191,32 @@ studentRouter.post('/upload', upload.single('file'), async (req, res) => {
       });
     }
 
+    const idDetectionStatus =
+      typeof req.body?.idDetectionStatus === 'string'
+        ? req.body.idDetectionStatus.trim().toUpperCase()
+        : '';
+    if (
+      kindRaw !== 'PHOTO' &&
+      (idDetectionStatus === 'INVALID' || idDetectionStatus === 'UNREADABLE')
+    ) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'The uploaded document is not a valid identity proof. Please upload or scan a clear and correct identity document.',
+      });
+    }
+
     const idProofType =
       kindRaw !== 'PHOTO' && typeof req.body?.idProofType === 'string'
         ? stripControlChars(req.body.idProofType.trim()).slice(0, 80) || null
         : null;
+    if (kindRaw === 'ID_FRONT' && !idProofType) {
+      return res.status(400).json({
+        success: false,
+        message:
+          'Please upload a valid identity document so its type can be confirmed before saving.',
+      });
+    }
     const idProofName =
       kindRaw !== 'PHOTO' && typeof req.body?.idProofName === 'string'
         ? stripControlChars(req.body.idProofName.trim()).slice(0, 120) || null

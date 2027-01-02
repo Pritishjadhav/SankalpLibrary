@@ -110,4 +110,66 @@ describe('documentClassifier', () => {
     expect(weak.detectionStatus).toBe('UNCERTAIN');
     expect(weak.detectedType).toBeNull();
   });
+
+  it('rejects UPI payment screenshots even with 12-digit UTR numbers (never Aadhaar)', () => {
+    const upiReceipt = `
+      PhonePe
+      Payment Successful
+      Paid To: Sankalp Abhyasika
+      UTR: 1234 5678 9012
+      Transaction ID: T2701021420123456
+      ₹700
+    `;
+    const result = analyzeDocumentText(upiReceipt);
+    expect(result.detectionStatus).toBe('INVALID');
+    expect(result.detectedType).toBeNull();
+    expect(result.fields).toEqual({});
+  });
+
+  it('rejects tax invoices and shopping bills even if Government of India appears', () => {
+    const invoice = `
+      Tax Invoice
+      Government of India GSTIN: 27ABCDE1234F1Z5
+      Invoice No: INV-2027-001
+      Subtotal: Rs. 1000
+      CGST 9% SGST 9%
+      Grand Total: ₹1180
+    `;
+    const result = analyzeDocumentText(invoice);
+    expect(result.detectionStatus).toBe('INVALID');
+    expect(result.detectedType).toBeNull();
+  });
+
+  it('rejects college fee receipts and does not classify them as College ID Cards', () => {
+    const feeReceipt = `
+      Hutatma Rajguru Mahavidyalaya
+      College Fee Receipt
+      Student Name: Aarav Kulkarni
+      Receipt No: REC-8841
+      Tuition Fee: ₹5,000
+      Amount Paid: ₹5,000
+      Academic Year: 2026-27
+    `;
+    const result = analyzeDocumentText(feeReceipt);
+    expect(result.detectionStatus).toBe('INVALID');
+    expect(result.detectedType).toBeNull();
+  });
+
+  it('marks blank or very low-confidence scans as UNREADABLE', () => {
+    expect(analyzeDocumentText('   ').detectionStatus).toBe('UNREADABLE');
+    expect(analyzeDocumentText('blurry text', 15).detectionStatus).toBe(
+      'UNREADABLE',
+    );
+  });
+
+  it('never classifies as Aadhaar solely from Government of India + name + 12 digits', () => {
+    const partial = `
+      Government of India
+      Rohan Kulkarni
+      1234 5678 9012
+    `;
+    const result = classifyIdentityDocument(partial);
+    expect(result.detectedType).not.toBe('Aadhaar Card');
+    expect(result.detectionStatus).toBe('UNCERTAIN');
+  });
 });
