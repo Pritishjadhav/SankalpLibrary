@@ -86,12 +86,13 @@ describe('AdminStudentsPage', () => {
       await screen.findAllByText(
         'Unable to load student records. Please try again.',
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(
       screen.queryByText('No student records found'),
     ).not.toBeInTheDocument();
 
     const retryButtons = screen.getAllByRole('button', { name: /Retry/i });
+    expect(retryButtons).toHaveLength(1);
     fireEvent.click(retryButtons[0]);
 
     await waitFor(() => {

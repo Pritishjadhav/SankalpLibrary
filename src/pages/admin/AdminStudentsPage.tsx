@@ -260,26 +260,6 @@ export default function AdminStudentsPage() {
           </div>
         ) : null}
 
-        {error ? (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
-          >
-            <div className="flex items-start gap-3">
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-              <span>{error}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void fetchStudents()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#991B1B] hover:bg-[#FEF2F2]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              Retry
-            </button>
-          </div>
-        ) : null}
-
         {/* Student Listing Container */}
         <div className="overflow-hidden rounded-[20px] border border-[#E3EAF2] bg-[#FFFFFF]">
           {loading ? (
@@ -295,14 +275,16 @@ export default function AdminStudentsPage() {
               ))}
             </div>
           ) : error ? (
-            <div className="py-14 text-center">
-              <p className="text-sm font-medium text-[#991B1B]">
-                Unable to load student records. Please try again.
-              </p>
+            <div
+              role="alert"
+              className="flex flex-col items-center justify-center gap-3 px-4 py-14 text-center"
+            >
+              <AlertCircle className="h-7 w-7 text-[#DC2626]" />
+              <p className="text-sm font-medium text-[#991B1B]">{error}</p>
               <button
                 type="button"
                 onClick={() => void fetchStudents()}
-                className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#E3EAF2] bg-[#F4F8FF] px-4 py-2 text-xs font-semibold text-[#477BC4] hover:bg-[#E4EDFA]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Retry

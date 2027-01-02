@@ -2,6 +2,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { strongPasswordSchema } from '../../src/schemas/authSchema';
+import { prisma } from '../db/prisma';
 import { calculateProfileCompletionDetailed } from '../services/profileCompletionService';
 import {
   requireAuth,
