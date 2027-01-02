@@ -33,7 +33,6 @@ import {
 import type { StudentProfileInput } from '../../schemas/studentProfileSchema';
 import { type ApiError, apiFetch } from '../../services/apiClient';
 import { cn } from '../../utils/cn';
-import type { ExtractedProfileFields } from '../../utils/documentClassifier';
 import { compressImageFileIfNeeded } from '../../utils/documentOcr';
 import { STUDENT_NAV_ITEMS } from './StudentDashboardPage';
 
@@ -259,21 +258,7 @@ export default function StudentProfilePage() {
   const educationOngoing = watch('educationOngoing');
   const idProofTypeVal = watch('idProofType') || '';
   const idProofNameVal = watch('idProofName') || '';
-  const detectedIdProofTypeVal = watch('detectedIdProofType') || '';
   const idDetectionStatusVal = watch('idDetectionStatus') || '';
-  const idOcrStatusVal = watch('idOcrStatus') || '';
-  const idConfirmedVal = watch('idConfirmedByStudent') ?? false;
-  const fullNameVal = watch('fullName') || '';
-  const genderVal = watch('gender') || '';
-  const dobVal = watch('dateOfBirth') || '';
-  const addressVal = watch('residentialAddress') || '';
-  const cityVal = watch('villageCity') || '';
-  const talukaVal = watch('taluka') || '';
-  const districtVal = watch('district') || '';
-  const stateVal = watch('state') || '';
-  const pinCodeVal = watch('pinCode') || '';
-  const institutionVal = watch('institutionName') || '';
-  const courseVal = watch('courseName') || '';
 
   useEffect(() => {
     if (whatsappSame) {
@@ -293,7 +278,11 @@ export default function StudentProfilePage() {
   const handleFileUpload = async (
     kind: 'PHOTO' | 'ID_FRONT' | 'ID_BACK',
     rawFile: File | undefined,
-    meta?: { idProofType?: string; idProofName?: string },
+    meta?: {
+      idProofType?: string;
+      idProofName?: string;
+      idDetectionStatus?: string;
+    },
   ): Promise<void> => {
     if (!rawFile) return;
     setUploadError('');
@@ -337,6 +326,9 @@ export default function StudentProfilePage() {
     formData.append('kind', kind);
     if (meta?.idProofType) formData.append('idProofType', meta.idProofType);
     if (meta?.idProofName) formData.append('idProofName', meta.idProofName);
+    if (meta?.idDetectionStatus) {
+      formData.append('idDetectionStatus', meta.idDetectionStatus);
+    }
     formData.append('file', file);
 
     await new Promise<void>((resolve) => {
@@ -459,21 +451,6 @@ export default function StudentProfilePage() {
     } finally {
       setSavingDraft(false);
     }
-  };
-
-  const handleApplyExtractedFields = (fields: ExtractedProfileFields) => {
-    if (fields.fullName) setValue('fullName', fields.fullName, { shouldValidate: true });
-    if (fields.dateOfBirth) setValue('dateOfBirth', fields.dateOfBirth, { shouldValidate: true });
-    if (fields.gender) setValue('gender', fields.gender, { shouldValidate: true });
-    if (fields.residentialAddress) setValue('residentialAddress', fields.residentialAddress, { shouldValidate: true });
-    if (fields.villageCity) setValue('villageCity', fields.villageCity, { shouldValidate: true });
-    if (fields.taluka) setValue('taluka', fields.taluka, { shouldValidate: true });
-    if (fields.district) setValue('district', fields.district, { shouldValidate: true });
-    if (fields.state) setValue('state', fields.state, { shouldValidate: true });
-    if (fields.pinCode) setValue('pinCode', fields.pinCode, { shouldValidate: true });
-    if (fields.institutionName) setValue('institutionName', fields.institutionName, { shouldValidate: true });
-    if (fields.courseName) setValue('courseName', fields.courseName, { shouldValidate: true });
-    if (fields.idProofName) setValue('idProofName', fields.idProofName, { shouldValidate: true });
   };
 
   const onSubmit = async (values: StudentProfileInput) => {
@@ -1211,23 +1188,7 @@ export default function StudentProfilePage() {
               idBack={docs.idBack as IdentityDocInfo | null}
               idProofType={idProofTypeVal}
               idProofName={idProofNameVal}
-              detectedIdProofType={detectedIdProofTypeVal}
               idDetectionStatus={idDetectionStatusVal}
-              idOcrStatus={idOcrStatusVal}
-              idConfirmedByStudent={idConfirmedVal}
-              existingValues={{
-                fullName: fullNameVal,
-                gender: genderVal,
-                dateOfBirth: dobVal,
-                residentialAddress: addressVal,
-                villageCity: cityVal,
-                taluka: talukaVal,
-                district: districtVal,
-                state: stateVal,
-                pinCode: pinCodeVal,
-                institutionName: institutionVal,
-                courseName: courseVal,
-              }}
               uploadProgress={{
                 ID_FRONT: uploadProgress.ID_FRONT,
                 ID_BACK: uploadProgress.ID_BACK,
@@ -1256,14 +1217,10 @@ export default function StudentProfilePage() {
                 if (meta.idDetectionStatus !== undefined) {
                   setValue('idDetectionStatus', meta.idDetectionStatus);
                 }
-                if (meta.idOcrStatus !== undefined) {
-                  setValue('idOcrStatus', meta.idOcrStatus);
-                }
                 if (meta.idConfirmedByStudent !== undefined) {
                   setValue('idConfirmedByStudent', meta.idConfirmedByStudent);
                 }
               }}
-              onApplyExtractedFields={handleApplyExtractedFields}
               idProofTypeError={errors.idProofType?.message}
               idProofNameError={errors.idProofName?.message}
               pendingCameraFile={pendingIdCameraFile}

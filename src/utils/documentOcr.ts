@@ -1,6 +1,6 @@
 import {
-  analyzeDocumentText,
-  type DocumentAnalysisResult,
+  classifyIdentityDocument,
+  type DocumentClassificationResult,
 } from './documentClassifier';
 
 export interface OcrProgressUpdate {
@@ -110,7 +110,7 @@ async function extractPdfTextAndCanvases(
     onProgress?.({
       stage: 'PDF_TEXT',
       progress: 85,
-      message: 'Detecting your identity document...',
+      message: 'Checking your identity document...',
     });
     return { embeddedText, pageCanvases: [] };
   }
@@ -171,7 +171,7 @@ async function runTesseractOnCanvases(
         onProgress?.({
           stage: 'OCR_ENGINE',
           progress: Math.min(92, Math.max(15, Math.round(m.progress * 80) + 12)),
-          message: 'Detecting your identity document...',
+          message: 'Checking your identity document...',
         });
       }
     };
@@ -249,15 +249,15 @@ export async function scanIdentityDocumentInBrowser(
   files: File[],
   onProgress?: (update: OcrProgressUpdate) => void,
   signal?: AbortSignal,
-): Promise<DocumentAnalysisResult> {
+): Promise<DocumentClassificationResult> {
   if (files.length === 0) {
-    return analyzeDocumentText('');
+    return classifyIdentityDocument('');
   }
 
   onProgress?.({
     stage: 'PREPARING',
     progress: 10,
-    message: 'Detecting your identity document...',
+    message: 'Checking your identity document...',
   });
 
   const allTextParts: string[] = [];
@@ -296,11 +296,11 @@ export async function scanIdentityDocumentInBrowser(
   onProgress?.({
     stage: 'ANALYZING',
     progress: 96,
-    message: 'Detecting your identity document...',
+    message: 'Checking your identity document...',
   });
 
   const combinedText = allTextParts.join('\n').trim();
-  return analyzeDocumentText(combinedText, ocrConfidence);
+  return classifyIdentityDocument(combinedText, ocrConfidence);
 }
 
 /**

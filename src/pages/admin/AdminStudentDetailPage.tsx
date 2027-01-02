@@ -488,23 +488,11 @@ export default function AdminStudentDetailPage() {
                       </p>
                     ) : null}
                     <p>
-                      Detection Status:{' '}
+                      Document Submission Status:{' '}
                       <span className="font-semibold text-[#29384C]">
-                        {data.student.identityDocuments.idDetectionStatus || '—'}
-                      </span>
-                    </p>
-                    <p>
-                      OCR Extraction Status:{' '}
-                      <span className="font-semibold text-[#29384C]">
-                        {data.student.identityDocuments.idOcrStatus || '—'}
-                      </span>
-                    </p>
-                    <p>
-                      Student Confirmation:{' '}
-                      <span className="font-semibold text-[#29384C]">
-                        {data.student.identityDocuments.idConfirmedByStudent
-                          ? 'Confirmed by Student'
-                          : 'Pending / Manual'}
+                        {data.student.identityDocuments.front
+                          ? 'Submitted'
+                          : 'Not Submitted'}
                       </span>
                     </p>
                   </div>
