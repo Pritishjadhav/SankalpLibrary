@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from 'react';
 import type { ReactNode } from 'react';
@@ -52,82 +53,106 @@ async function fetchMeNoStore(): Promise<AuthSessionUser> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthSessionUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const userRef = useRef<AuthSessionUser | null>(null);
+  const refreshInFlightRef = useRef<Promise<AuthSessionUser | null> | null>(
+    null,
+  );
+
+  const commitUser = useCallback((nextUser: AuthSessionUser | null) => {
+    userRef.current = nextUser;
+    setUser(nextUser);
+  }, []);
 
   const setAuthenticatedUser = useCallback(
     (nextUser: AuthSessionUser | null) => {
-      setUser(nextUser);
+      commitUser(nextUser);
       setLoading(false);
     },
-    [],
+    [commitUser],
   );
 
   const refreshUser = useCallback(async () => {
-    try {
-      const me = await fetchMeNoStore();
-      setUser(me);
-      return me;
-    } catch (err) {
-      const status = (err as ApiError | undefined)?.status;
-      if (status === undefined || status === 0 || status >= 500) {
-        await new Promise((r) => globalThis.setTimeout(r, 250));
-        try {
-          const retryMe = await fetchMeNoStore();
-          setUser(retryMe);
-          return retryMe;
-        } catch {
-          setUser(null);
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        const me = await fetchMeNoStore();
+        commitUser(me);
+        return me;
+      } catch (err) {
+        const status = (err as ApiError | undefined)?.status;
+        if (status === 401 || status === 403) {
+          // Session is genuinely expired, invalid, or deactivated
+          commitUser(null);
           return null;
         }
+        // Temporary network or 5xx error: retry once, and never log out an already-authenticated user
+        await new Promise((r) => globalThis.setTimeout(r, 300));
+        try {
+          const retryMe = await fetchMeNoStore();
+          commitUser(retryMe);
+          return retryMe;
+        } catch (retryErr) {
+          const retryStatus = (retryErr as ApiError | undefined)?.status;
+          if (retryStatus === 401 || retryStatus === 403) {
+            commitUser(null);
+            return null;
+          }
+          return userRef.current;
+        }
+      } finally {
+        setLoading(false);
+        refreshInFlightRef.current = null;
       }
-      setUser(null);
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    })();
+
+    refreshInFlightRef.current = promise;
+    return promise;
+  }, [commitUser]);
 
   const verifySessionAfterLogin = useCallback(
     async (fallbackUser?: AuthSessionUser): Promise<AuthSessionUser> => {
       if (fallbackUser) {
-        setUser(fallbackUser);
+        commitUser(fallbackUser);
         setLoading(false);
       }
 
       try {
         const me = await fetchMeNoStore();
-        setUser(me);
+        commitUser(me);
         return me;
       } catch (err) {
         const status = (err as ApiError | undefined)?.status;
         if (status === 401 || status === 403) {
-          setUser(null);
+          commitUser(null);
           throw new Error(
             'Sign in succeeded, but your browser did not keep the session cookie. Please allow cookies and try again.',
           );
         }
-        // Transient network / 5xx error on /me: retry once
         await new Promise((r) => globalThis.setTimeout(r, 250));
         try {
           const retryMe = await fetchMeNoStore();
-          setUser(retryMe);
+          commitUser(retryMe);
           return retryMe;
         } catch (retryErr) {
           const retryStatus = (retryErr as ApiError | undefined)?.status;
           if (retryStatus === 401 || retryStatus === 403) {
-            setUser(null);
+            commitUser(null);
             throw new Error(
               'Sign in succeeded, but your browser did not keep the session cookie. Please allow cookies and try again.',
             );
           }
           if (fallbackUser) {
-            setUser(fallbackUser);
+            commitUser(fallbackUser);
             return fallbackUser;
           }
           throw retryErr;
         }
       }
     },
-    [],
+    [commitUser],
   );
 
   useEffect(() => {
@@ -138,9 +163,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } finally {
-      setUser(null);
+      commitUser(null);
     }
-  }, []);
+  }, [commitUser]);
 
   return (
     <AuthContext.Provider
@@ -161,7 +186,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) {
-    throw new Error('useAuth must be used within an AuthProvider');
+    throw new Error('useAuth must be used within AuthProvider');
   }
   return ctx;
 }

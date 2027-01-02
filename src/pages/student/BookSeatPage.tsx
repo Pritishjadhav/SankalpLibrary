@@ -227,12 +227,12 @@ export default function BookSeatPage() {
       });
       setHalls(res.halls);
       setPlans(res.plans);
-      if (res.plans.length > 0 && !selectedPlanId) {
+      if (res.plans.length > 0) {
         const monthlyBase =
           res.plans.find(
             (p) => p.durationUnit === 'MONTHS' && p.durationValue === 1,
           ) ?? res.plans[0];
-        setSelectedPlanId(monthlyBase.id);
+        setSelectedPlanId((prev) => prev || monthlyBase.id);
       }
       if (!isRenewMode && activeHoldRes?.booking && activeHoldRes?.summary) {
         setActiveHold(activeHoldRes.booking);
@@ -245,7 +245,7 @@ export default function BookSeatPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedPlanId]);
+  }, [isRenewMode]);
 
   useEffect(() => {
     void loadHalls();
@@ -260,6 +260,7 @@ export default function BookSeatPage() {
       endYm: string,
     ) => {
       setLoadingSeats(true);
+      setError(null);
       try {
         const qs = new URLSearchParams();
         if (date) qs.set('startDate', date);

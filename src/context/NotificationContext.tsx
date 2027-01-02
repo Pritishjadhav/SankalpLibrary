@@ -70,8 +70,10 @@ export function NotificationProvider({
     }
   }, [user]);
 
+  const userId = user?.id ?? null;
+
   useEffect(() => {
-    if (!user) {
+    if (!userId) {
       setNotifications([]);
       setUnreadCount(0);
       return;
@@ -80,9 +82,22 @@ export function NotificationProvider({
     void refreshNotifications();
 
     let sse: EventSource | null = null;
+    let sseErrors = 0;
     try {
       sse = new EventSource('/api/notifications/stream', {
         withCredentials: true,
+      });
+
+      sse.addEventListener('open', () => {
+        sseErrors = 0;
+      });
+
+      sse.addEventListener('error', () => {
+        sseErrors += 1;
+        if (sseErrors >= 2) {
+          sse?.close();
+          sse = null;
+        }
       });
 
       sse.addEventListener('init', (evt) => {
@@ -144,16 +159,18 @@ export function NotificationProvider({
       sse = null;
     }
 
-    // Efficient fallback polling every 30 seconds
+    // Efficient fallback polling every 45 seconds when tab is visible
     const fallbackTimer = window.setInterval(() => {
-      void refreshNotifications();
-    }, 30_000);
+      if (document.visibilityState === 'visible') {
+        void refreshNotifications();
+      }
+    }, 45_000);
 
     return () => {
       window.clearInterval(fallbackTimer);
       sse?.close();
     };
-  }, [user, refreshNotifications]);
+  }, [userId, refreshNotifications]);
 
   const markAsRead = useCallback(async (id: string) => {
     setNotifications((prev) =>

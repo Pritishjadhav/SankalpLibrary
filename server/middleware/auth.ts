@@ -4,6 +4,54 @@ import { hashToken } from '../utils/crypto';
 import { getAllowedOrigins } from '../utils/origins';
 
 export const SESSION_COOKIE_NAME = 'sankalp_session';
+const SESSION_RENEWAL_THRESHOLD_MS = 12 * 60 * 60 * 1000;
+const SESSION_RENEWAL_EXTENSION_MS = 24 * 60 * 60 * 1000;
+
+export function getSessionCookieOptions(req: Request, expires?: Date) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure:
+      req.secure ||
+      req.protocol === 'https' ||
+      process.env.NODE_ENV === 'production',
+    path: '/',
+    ...(expires ? { expires } : {}),
+  };
+}
+
+async function findSessionWithRetry(tokenHash: string) {
+  const delays = [40, 100];
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    try {
+      return await prisma.session.findUnique({
+        where: { tokenHash },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              role: true,
+              isPrimaryAdmin: true,
+              isActive: true,
+              deletedAt: true,
+              mustChangePassword: true,
+              studentRegId: true,
+            },
+          },
+        },
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < delays.length) {
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  }
+  throw lastErr;
+}
 
 export interface AuthUser {
   id: string;
@@ -40,24 +88,7 @@ export async function requireAuth(
     }
 
     const tokenHash = hashToken(rawToken);
-    const session = await prisma.session.findUnique({
-      where: { tokenHash },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            fullName: true,
-            role: true,
-            isPrimaryAdmin: true,
-            isActive: true,
-            deletedAt: true,
-            mustChangePassword: true,
-            studentRegId: true,
-          },
-        },
-      },
-    });
+    const session = await findSessionWithRetry(tokenHash);
 
     if (
       !session ||
@@ -68,7 +99,7 @@ export async function requireAuth(
       if (session) {
         await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
       }
-      res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+      res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(req));
       return res.status(401).json({
         success: false,
         message:
@@ -78,6 +109,25 @@ export async function requireAuth(
               ? 'Your account has been deactivated.'
               : 'Your session has expired. Please sign in again.',
       });
+    }
+
+    // Sliding session renewal when valid session has < 12h remaining
+    const remainingMs = session.expiresAt.getTime() - Date.now();
+    if (remainingMs > 0 && remainingMs < SESSION_RENEWAL_THRESHOLD_MS) {
+      const renewedExpiresAt = new Date(
+        Date.now() + SESSION_RENEWAL_EXTENSION_MS,
+      );
+      await prisma.session
+        .update({
+          where: { id: session.id },
+          data: { expiresAt: renewedExpiresAt },
+        })
+        .catch(() => {});
+      res.cookie(
+        SESSION_COOKIE_NAME,
+        rawToken,
+        getSessionCookieOptions(req, renewedExpiresAt),
+      );
     }
 
     req.authUser = {
@@ -95,9 +145,11 @@ export async function requireAuth(
     return next();
   } catch (err) {
     console.error('[Auth Middleware] Error:', err);
-    return res.status(500).json({
+    return res.status(503).json({
       success: false,
-      message: 'Authentication check failed.',
+      code: 'AUTH_TEMPORARILY_UNAVAILABLE',
+      message:
+        'Temporary connection issue while verifying your session. Please try again.',
     });
   }
 }

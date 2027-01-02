@@ -7,6 +7,7 @@ import {
 } from '../../src/schemas/authSchema';
 import { prisma } from '../db/prisma';
 import {
+  getSessionCookieOptions,
   requireAuth,
   requireSameOrigin,
   SESSION_COOKIE_NAME,
@@ -223,16 +224,11 @@ authRouter.post(
       ]);
 
       res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-      res.cookie(SESSION_COOKIE_NAME, rawToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure:
-          req.secure ||
-          req.protocol === 'https' ||
-          process.env.NODE_ENV === 'production',
-        expires: expiresAt,
-        path: '/',
-      });
+      res.cookie(
+        SESSION_COOKIE_NAME,
+        rawToken,
+        getSessionCookieOptions(req, expiresAt),
+      );
 
       return res.status(200).json({
         success: true,
@@ -266,12 +262,12 @@ authRouter.post('/logout', requireSameOrigin, async (req, res) => {
         .catch(() => {});
     }
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(req));
     return res.json({ success: true, message: 'Logged out successfully.' });
   } catch (err) {
     console.error('[Auth Logout] Error:', err);
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
-    res.clearCookie(SESSION_COOKIE_NAME, { path: '/' });
+    res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(req));
     return res.json({ success: true, message: 'Logged out.' });
   }
 });
