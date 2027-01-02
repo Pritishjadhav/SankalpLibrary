@@ -306,7 +306,7 @@ export function CameraCaptureModal({
               <p className="text-xs font-medium text-[#B91C1C]">
                 {cameraError}
               </p>
-              <div className="flex justify-center gap-2">
+              <div className="flex flex-wrap justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => void startCamera(facingMode)}
@@ -315,6 +315,26 @@ export function CameraCaptureModal({
                   <RefreshCw className="h-3.5 w-3.5" />
                   Try Again
                 </button>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#477BC4] bg-[#F4F8FF] px-3.5 py-2 text-xs font-semibold text-[#477BC4]">
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>Open Device Camera</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture={mode === 'profile' ? 'user' : 'environment'}
+                    className="sr-only"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      if (f) {
+                        stopStream();
+                        clearCaptured();
+                        onCapture?.(f);
+                        onConfirm?.(f);
+                      }
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
                   onClick={() => {

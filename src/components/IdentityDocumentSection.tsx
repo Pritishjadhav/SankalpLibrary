@@ -105,22 +105,35 @@ export function IdentityDocumentSection({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastScannedFilesRef = useRef<File[]>([]);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const scanSeqRef = useRef(0);
+  const userCancelledRef = useRef(false);
 
+  // Revoke previous object URL without aborting active OCR scans
   useEffect(() => {
     return () => {
-      abortControllerRef.current?.abort();
       if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
     };
   }, [localPreviewUrl]);
+
+  // Abort active OCR scan ONLY when the component unmounts
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const runScanAndUpload = async (
     files: File[],
     uploadTarget?: { kind: 'ID_FRONT' | 'ID_BACK'; file: File },
   ) => {
     if (files.length === 0) return;
-    abortControllerRef.current?.abort();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    userCancelledRef.current = false;
+    const seq = ++scanSeqRef.current;
 
     lastScannedFilesRef.current = files;
     setScanning(true);
@@ -135,10 +148,14 @@ export function IdentityDocumentSection({
     try {
       const result = await scanIdentityDocumentInBrowser(
         files,
-        (update) => setScanProgress(update),
+        (update) => {
+          if (scanSeqRef.current === seq) {
+            setScanProgress(update);
+          }
+        },
         controller.signal,
       );
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || scanSeqRef.current !== seq) return;
 
       if (result.detectionStatus === 'INVALID') {
         setPendingUploadFile(null);
@@ -146,7 +163,7 @@ export function IdentityDocumentSection({
           status: 'INVALID',
           title: 'Invalid Identity Document',
           message:
-            'Please upload or scan a valid identity document carefully.',
+            'Invalid identity document. Please upload or scan a clear and valid identity proof.',
         });
         return;
       }
@@ -157,7 +174,7 @@ export function IdentityDocumentSection({
           status: 'UNREADABLE',
           title: 'Unable to Identify Document',
           message:
-            'The uploaded document is unclear or unreadable. Please upload or scan a clearer identity document.',
+            'Unable to read your identity document. Please capture a clearer photograph and try again.',
         });
         return;
       }
@@ -168,7 +185,7 @@ export function IdentityDocumentSection({
           status: 'UNCERTAIN',
           title: 'Unable to Identify Document',
           message:
-            'Please scan your identity document carefully. Ensure all text is clearly visible and upload the correct document.',
+            'Unable to read your identity document. Please capture a clearer photograph and try again.',
         });
         return;
       }
@@ -194,22 +211,43 @@ export function IdentityDocumentSection({
         });
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (scanSeqRef.current !== seq) return;
+      if (
+        err instanceof DOMException &&
+        err.name === 'AbortError' &&
+        userCancelledRef.current
+      ) {
         setScanError(
           'Document check cancelled. Please upload or scan your identity document again.',
         );
       } else {
         if (uploadTarget) setPendingUploadFile(uploadTarget);
+        const errMsg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to process your identity document.';
+        const isDecodeErr = /decode|image|canvas|format/i.test(errMsg);
+        const isNetworkErr = /network|fetch|timeout/i.test(errMsg);
         setRejectionState({
           status: 'FAILED',
-          title: 'Unable to Identify Document',
-          message:
-            'Please upload or scan a clearer identity document carefully.',
+          title: isNetworkErr
+            ? 'Network or Upload Error'
+            : isDecodeErr
+              ? 'Image Processing Failed'
+              : 'Unable to Identify Document',
+          message: isNetworkErr
+            ? 'Network error while uploading your document. Please check your connection and try again.'
+            : isDecodeErr
+              ? 'Could not process the captured image. Please retake or upload a JPG, PNG, WebP, or PDF file.'
+              : 'OCR initialization or scanning failed. Please retry or upload a clearer photograph.',
         });
       }
     } finally {
-      setScanning(false);
-      setScanProgress(null);
+      if (scanSeqRef.current === seq) {
+        abortControllerRef.current = null;
+        setScanning(false);
+        setScanProgress(null);
+      }
     }
   };
 
@@ -221,11 +259,16 @@ export function IdentityDocumentSection({
     setScanError(null);
     setRejectionState(null);
 
-    const file = await compressImageFileIfNeeded(rawFile, {
-      maxDimension: 1800,
-      targetMaxBytes: 4.5 * 1024 * 1024,
-      quality: 0.86,
-    });
+    let file = rawFile;
+    try {
+      file = await compressImageFileIfNeeded(rawFile, {
+        maxDimension: 1800,
+        targetMaxBytes: 4.5 * 1024 * 1024,
+        quality: 0.86,
+      });
+    } catch {
+      file = rawFile;
+    }
 
     if (kind === 'ID_FRONT') {
       if (localPreviewUrl) URL.revokeObjectURL(localPreviewUrl);
@@ -360,7 +403,10 @@ export function IdentityDocumentSection({
             </div>
             <button
               type="button"
-              onClick={() => abortControllerRef.current?.abort()}
+              onClick={() => {
+                userCancelledRef.current = true;
+                abortControllerRef.current?.abort();
+              }}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[#E3EAF2] bg-white px-3 py-1.5 text-xs font-semibold text-[#DC2626] hover:bg-[#FEF2F2]"
             >
               <X className="h-3.5 w-3.5" />
